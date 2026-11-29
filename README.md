@@ -16,10 +16,13 @@ VenvCreator 是 Python 虛擬環境的深色模式圖形化管理工具，以 Py
 - **常用套件**：依分類勾選安裝，已安裝的套件會以綠色勾號標示；可加入自訂套件，或從 `requirements.txt` 匯入。
 - **pip / uv**：在「設定」分頁可改用 [uv](https://docs.astral.sh/uv/) 安裝套件（速度快很多，需另外安裝 uv；偵測到才能選）。環境仍以 `python -m venv` 建立，既有環境也能直接用 uv 管理；可指定 uv 快取位置，與環境放在同一個磁碟時可用 hardlink 安裝。
 - **用 uv 重建**：在「管理環境」一鍵重建既有的 pip 環境，用 uv 裝回相同版本的套件（從快取 hardlink，多個環境可共用、省空間）。只更動 venv 本身的 `Lib` / `Scripts` / `Include` / `pyvenv.cfg`，環境裡的 `Code` 等檔案不受影響；任何一步失敗都自動還原；重建前的套件清單只在無法還原時保留。
+- **執行紀錄**：建立與安裝的輸出即時顯示在下方紀錄，並自動捲到最新一行。
 - **記錄設定**：自動記住上次的建立選項、管理的環境與自訂套件。
 - **介面語系**：在視窗右上角切換繁體中文 / English，立即生效。
 
 ### 畫面截圖
+
+以下為 v1.1.2 的畫面。
 
 **建立環境**
 
@@ -28,6 +31,10 @@ VenvCreator 是 Python 虛擬環境的深色模式圖形化管理工具，以 Py
 **管理環境**
 
 ![管理環境畫面](docs/screenshots/zh-manage.png)
+
+**設定**
+
+![設定畫面](docs/screenshots/zh-settings.png)
 
 **關於**
 
@@ -65,7 +72,7 @@ pyinstaller --noconfirm --onedir --windowed --name VenvCreator --icon logo\venv_
 
 產出的執行檔在 `dist\VenvCreator\VenvCreator.exe`，發布時請帶上整個 `dist\VenvCreator` 資料夾。macOS / Linux 的 `--add-data` 分隔符請改用冒號：`"logo:logo"`。
 
-發布新版時，先更新 `venv_creator.py` 的 `APP_VERSION`，再推送對應的標籤（例如 `v1.0.0`），GitHub Actions 會自動打包並建立 Release。
+發布新版時，先更新 `venv_creator.py` 的 `APP_VERSION`，再推送對應的標籤（例如 `v1.1.2`），GitHub Actions 會自動打包並建立 Release。
 
 ### 設定檔
 
@@ -93,10 +100,13 @@ VenvCreator is a dark-mode desktop GUI for Python virtual environments, built wi
 - **Common Packages**: Check packages by category to install them, with installed packages marked by a green check. You can add your own packages or import them from `requirements.txt`.
 - **pip / uv**: In the Settings tab you can switch to [uv](https://docs.astral.sh/uv/) for installing packages (much faster; uv is installed separately and can be selected once detected). Environments are still created with `python -m venv`, and existing environments can be managed with uv directly. You can set the uv cache location; keeping it on the same drive as your environments lets uv install with hardlinks.
 - **Rebuild with uv**: In Manage Environments, rebuild an existing pip environment in one click and reinstall the same package versions with uv (hardlinked from the cache, shared across environments to save space). Only the venv's own `Lib` / `Scripts` / `Include` / `pyvenv.cfg` are touched, so files such as `Code` stay as they are; any failure is rolled back automatically, and the pre-rebuild package list is kept only if the restore fails.
+- **Live log**: Output from creating environments and installing packages appears in the log below and scrolls to the newest line automatically.
 - **Saved settings**: Remembers your last creation options, managed environment, and custom packages.
 - **Interface language**: Switch between Traditional Chinese and English from the top-right corner; the change applies immediately.
 
 ### Screenshots
+
+The screenshots below are from v1.1.2.
 
 **Create Environment**
 
@@ -105,6 +115,10 @@ VenvCreator is a dark-mode desktop GUI for Python virtual environments, built wi
 **Manage Environments**
 
 ![Manage environments screen](docs/screenshots/en-manage.png)
+
+**Settings**
+
+![Settings screen](docs/screenshots/en-settings.png)
 
 **About**
 
@@ -142,7 +156,7 @@ pyinstaller --noconfirm --onedir --windowed --name VenvCreator --icon logo\venv_
 
 The executable is created at `dist\VenvCreator\VenvCreator.exe`. Distribute the entire `dist\VenvCreator` folder. On macOS / Linux, use a colon as the `--add-data` separator: `"logo:logo"`.
 
-To publish a new version, update `APP_VERSION` in `venv_creator.py`, then push a matching tag (for example `v1.0.0`). GitHub Actions builds the app and creates the release automatically.
+To publish a new version, update `APP_VERSION` in `venv_creator.py`, then push a matching tag (for example `v1.1.2`). GitHub Actions builds the app and creates the release automatically.
 
 ### Configuration
 
