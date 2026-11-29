@@ -35,7 +35,7 @@ import json
 
 from PySide6 import __version__ as PYSIDE_VERSION
 from PySide6.QtCore import Qt, QThread, Signal, QProcess, QProcessEnvironment, QPoint
-from PySide6.QtGui import QPalette, QColor, QIcon, QPixmap, QPainter, QPen
+from PySide6.QtGui import QPalette, QColor, QIcon, QPixmap, QPainter, QPen, QTextCursor
 from PySide6.QtWidgets import (
     QApplication, QWidget, QVBoxLayout, QHBoxLayout, QGridLayout, QLabel,
     QLineEdit, QPushButton, QComboBox, QCheckBox, QPlainTextEdit,
@@ -47,7 +47,7 @@ from PySide6.QtWidgets import (
 IS_WIN = sys.platform.startswith("win")
 NO_WINDOW = subprocess.CREATE_NO_WINDOW if IS_WIN else 0
 APP_NAME = "VenvCreator"
-APP_VERSION = "1.1.1"
+APP_VERSION = "1.1.2"
 APP_AUTHOR = "DeanLin"
 
 
@@ -602,7 +602,7 @@ def apply_dark_theme(app: QApplication):
         QHeaderView::section { background: #36393d; color: #9aa0a6; border: none;
                                border-right: 1px solid #3c3f44; padding: 5px; }
         QScrollArea { background: transparent; border: none; }
-        QScrollArea > QWidget > QWidget { background: transparent; }
+        QScrollArea > QWidget#qt_scrollarea_viewport > QWidget { background: transparent; }
         QLabel#category { color: #4d90fe; font-weight: bold; margin-top: 6px; }
         QLabel#aboutTitle { font-size: 24pt; font-weight: 600; color: #4d90fe; }
         QLabel#aboutVersion { font-size: 12pt; }
@@ -621,6 +621,29 @@ def apply_dark_theme(app: QApplication):
 
 
 # ---------------------------------------------------------------- 主視窗
+class LogView(QPlainTextEdit):
+    """執行紀錄：新的輸出一律接在最後面，並自動捲到最底下。"""
+
+    def __init__(self):
+        super().__init__()
+        self.setReadOnly(True)
+
+    def write(self, text):
+        # 用獨立的游標寫在文件結尾，使用者點選或選取文字時也不會插到中間
+        cur = QTextCursor(self.document())
+        cur.movePosition(QTextCursor.End)
+        cur.insertText(text)
+        self.scroll_to_end()
+
+    def append_line(self, text):
+        self.appendPlainText(text)
+        self.scroll_to_end()
+
+    def scroll_to_end(self):
+        bar = self.verticalScrollBar()
+        bar.setValue(bar.maximum())
+
+
 class TranslatablePage(QWidget):
     """可在執行中切換語系的分頁：記住各元件的文字，retranslate() 時重新套用。"""
 
@@ -793,8 +816,7 @@ class CreatePage(TranslatablePage):
         root.addLayout(hb)
 
         # 紀錄
-        self.log = QPlainTextEdit()
-        self.log.setReadOnly(True)
+        self.log = LogView()
         root.addWidget(self.log, 1)
 
         self.update_full_path()
@@ -970,8 +992,7 @@ class CreatePage(TranslatablePage):
         text = data.decode("utf-8", errors="replace")
         if IS_WIN and "\ufffd" in text:
             text = data.decode("cp950", errors="replace")
-        self.log.insertPlainText(text)
-        self.log.ensureCursorVisible()
+        self.log.write(text)
 
     def step_finished(self, code, _status):
         if code == 0:
@@ -1012,7 +1033,7 @@ class CreatePage(TranslatablePage):
         self.cmb_py.setEnabled(not busy)
 
     def append(self, s):
-        self.log.appendPlainText(s)
+        self.log.append_line(s)
 
 
 # ---------------------------------------------------------------- 管理環境
@@ -1235,8 +1256,7 @@ class ManagePage(TranslatablePage):
         split.setSizes([420, 420])
         root.addWidget(split, 3)
 
-        self.log = QPlainTextEdit()
-        self.log.setReadOnly(True)
+        self.log = LogView()
         root.addWidget(self.log, 1)
 
         self.build_common_list()
@@ -1584,9 +1604,7 @@ class ManagePage(TranslatablePage):
         text = data.decode("utf-8", errors="replace")
         if IS_WIN and "\ufffd" in text:
             text = data.decode("cp950", errors="replace")
-        self.log.moveCursor(self.log.textCursor().MoveOperation.End)
-        self.log.insertPlainText(text)
-        self.log.ensureCursorVisible()
+        self.log.write(text)
 
     # 用 uv 重建 ------------------------------------------------------------
     def rebuild_with_uv(self):
@@ -1775,7 +1793,7 @@ class ManagePage(TranslatablePage):
         self.live("btn_install", self.btn_install.setText, lambda: tr("執行中…" if busy else "安裝"))
 
     def append(self, s):
-        self.log.appendPlainText(s)
+        self.log.append_line(s)
 
 
 # ---------------------------------------------------------------- 設定
