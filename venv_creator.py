@@ -5,6 +5,7 @@ Python 虛擬環境建立工具 (PySide6)
 - 自動偵測系統上已安裝的 Python 版本（亦可手動指定 python 執行檔）
 - 管理環境：選擇 python.exe 列出已安裝套件，可升級 / 移除 / 匯出 requirements.txt，
   並從常用套件清單勾選安裝（可加入自訂常用套件）
+- 套件安裝工具可選 pip 或 uv（偵測到 uv 才能選），並可設定 uv 快取位置
 - 記錄上次的設定（venv_creator_settings.json，與執行程式同資料夾）
 - 右上角可切換繁體中文 / English
 
@@ -27,25 +28,26 @@ import re
 import sys
 import shutil
 import subprocess
+from datetime import datetime
 from pathlib import Path
 
 import json
 
 from PySide6 import __version__ as PYSIDE_VERSION
-from PySide6.QtCore import Qt, QThread, Signal, QProcess, QPoint
+from PySide6.QtCore import Qt, QThread, Signal, QProcess, QProcessEnvironment, QPoint
 from PySide6.QtGui import QPalette, QColor, QIcon, QPixmap, QPainter, QPen
 from PySide6.QtWidgets import (
     QApplication, QWidget, QVBoxLayout, QHBoxLayout, QGridLayout, QLabel,
     QLineEdit, QPushButton, QComboBox, QCheckBox, QPlainTextEdit,
     QFileDialog, QMessageBox, QGroupBox, QTabWidget, QTableWidget,
     QTableWidgetItem, QHeaderView, QAbstractItemView, QScrollArea, QSplitter,
-    QButtonGroup, QSizePolicy,
+    QButtonGroup, QSizePolicy, QRadioButton,
 )
 
 IS_WIN = sys.platform.startswith("win")
 NO_WINDOW = subprocess.CREATE_NO_WINDOW if IS_WIN else 0
 APP_NAME = "VenvCreator"
-APP_VERSION = "1.0.0"
+APP_VERSION = "1.1.0"
 APP_AUTHOR = "DeanLin"
 
 
@@ -213,6 +215,86 @@ EN = {
     "請先選擇 python.exe。": "Please select python.exe first.",
     "✔ 完成": "✔ Done",
     "執行中…": "Running…",
+    "結束代碼 {code}": "exit code {code}",
+    # 套件安裝工具（pip / uv）
+    "設定": "Settings",
+    "使用 uv {v}": "Using uv {v}",
+    "⚠ 找不到 uv，改用 pip（可到「設定」分頁重新偵測）":
+        "⚠ uv not found, falling back to pip (re-detect it in the \"Settings\" tab)",
+    "套件安裝工具": "Package Installer",
+    "pip（Python 內建）": "pip (built into Python)",
+    "uv（速度快很多，需另外安裝）": "uv (much faster, installed separately)",
+    "環境一律用 python -m venv 建立（內含 pip）；選 uv 時，安裝 requirements 與「管理環境」分頁的套件操作改用 uv pip。既有的虛擬環境不需轉換，可直接用 uv 管理。":
+        "Environments are always created with python -m venv (pip included). With uv selected, installing requirements and the package actions in the \"Manage Environments\" tab use uv pip instead. Existing virtual environments need no conversion and can be managed with uv directly.",
+    "uv 快取位置": "uv Cache Location",
+    "使用預設": "Use Default",
+    "快取與虛擬環境在同一個磁碟時，uv 會用 hardlink 安裝（最快、幾乎不佔額外空間）；不同磁碟時會自動改用複製。留空則使用 uv 的預設值（或 UV_CACHE_DIR / uv.toml 的設定）。更改位置後，舊快取不會搬移，可用 uv cache clean 清除。":
+        "When the cache and the virtual environment are on the same drive, uv installs with hardlinks (fastest, almost no extra space); across drives it copies automatically. Leave empty to use uv's default (or your UV_CACHE_DIR / uv.toml setting). Changing the location does not move the old cache; clear it with uv cache clean.",
+    "找不到 uv。安裝後按「重新偵測」，或用「手動指定…」選擇 uv 執行檔。":
+        "uv was not found. Install it and click \"Re-detect\", or use \"Specify Manually…\" to choose the uv executable.",
+    "選擇 uv 執行檔": "Select uv executable",
+    "這不是可執行的 uv。": "This is not a runnable uv.",
+    "預設：{path}": "Default: {path}",
+    "已偵測到 uv {v}：{path}": "Detected uv {v}: {path}",
+    "找不到 uv": "uv not found",
+    "安裝說明": "Installation guide",
+    "uv 說明文件": "uv Documentation",
+    # 建立環境：目前的安裝工具
+    "套件安裝工具：": "Package installer: ",
+    "（找不到 uv，暫時改用 pip）": "(uv not found, using pip for now)",
+    "更改": "Change",
+    # 檢查更新
+    "只顯示可更新": "Updates only",
+    "勾選後可按 Ctrl+A 全選，再按「升級選取」一次升級":
+        "When checked, press Ctrl+A to select all, then click \"Upgrade Selected\" to upgrade them at once",
+    "檢查更新": "Check Updates",
+    "連到 PyPI 查詢哪些已安裝套件有新版本": "Query PyPI for newer versions of the installed packages",
+    "最新版本": "Latest",
+    "可更新：{old} → {new}": "Update available: {old} → {new}",
+    "已安裝套件（{n}，可更新 {m}）": "Installed Packages ({n}, {m} updatable)",
+    "已安裝套件（檢查更新中…）": "Installed Packages (checking for updates…)",
+    "🔍 檢查更新中（需要連網）…": "🔍 Checking for updates (requires internet)…",
+    "✖ 檢查更新失敗：{error}": "✖ Failed to check for updates: {error}",
+    "✔ 有 {n} 個套件可更新": "✔ {n} package(s) can be updated",
+    "✔ 所有套件都是最新版本": "✔ All packages are up to date",
+    # 用 uv 重建
+    "用 uv 重建…": "Rebuild with uv…",
+    "用 uv 重建": "Rebuild with uv",
+    "重新建立這個虛擬環境，並用 uv 裝回相同版本的套件（從 uv 快取 hardlink，可省空間）。環境裡的其他檔案（如 Code）不會動到，失敗會自動還原。":
+        "Recreate this virtual environment and reinstall the same package versions with uv (hardlinked from the uv cache to save space). Other files in the environment (such as Code) are left alone, and a failure is rolled back automatically.",
+    "請先到「設定」分頁選擇 uv 作為套件安裝工具。":
+        "Please select uv as the package installer in the \"Settings\" tab first.",
+    "只能重建虛擬環境（找不到 pyvenv.cfg），系統 Python 不能重建。":
+        "Only virtual environments can be rebuilt (pyvenv.cfg not found); a system Python cannot be rebuilt.",
+    "VenvCreator 正在使用這個環境執行，不能重建它。":
+        "VenvCreator is running from this environment, so it cannot be rebuilt.",
+    "環境裡有上次重建留下的備份，請先確認後手動處理：\n\n{paths}":
+        "The environment contains backups left by a previous rebuild. Please check and deal with them manually first:\n\n{paths}",
+    "找不到建立這個環境的 Python（{home}），無法重建。":
+        "The Python that created this environment ({home}) was not found, so it cannot be rebuilt.",
+    "用 uv 重建這個環境？\n\n環境：{env}\nPython：{base}\n套件：{n} 個（裝回相同版本）":
+        "Rebuild this environment with uv?\n\nEnvironment: {env}\nPython: {base}\nPackages: {n} (same versions reinstalled)",
+    "⚠ Python 版本會改變：{old} → {new}，部分套件可能裝不回去。":
+        "⚠ The Python version will change: {old} → {new}. Some packages may fail to reinstall.",
+    "⚠ uv 快取（{cache}）與環境不在同一個磁碟，會改用複製安裝，無法省空間。可到「設定」分頁更改快取位置。":
+        "⚠ The uv cache ({cache}) is on a different drive from the environment, so packages will be copied and no space will be saved. You can change the cache location in the \"Settings\" tab.",
+    "⚠ 以下套件來自本機路徑或可編輯安裝，原始檔不在時會裝不回去（失敗會自動還原）：\n{pkgs}":
+        "⚠ These packages come from local paths or editable installs and cannot be reinstalled if their sources are gone (a failure is rolled back automatically):\n{pkgs}",
+    "環境裡的其他檔案（例如 Code）不會動到；任何一步失敗都會自動還原。":
+        "Other files in the environment (such as Code) are left alone; if any step fails, everything is rolled back.",
+    "✖ 無法寫入備份：{error}": "✖ Could not write the backup: {error}",
+    "無法移動 {path}：{error}\n\n這個環境可能正被其他程式使用（例如終端機、VS Code、Jupyter），請關閉後再試。":
+        "Could not move {path}: {error}\n\nThe environment may be in use by another program (e.g. a terminal, VS Code, Jupyter). Close it and try again.",
+    "📄 已備份套件清單：{path}": "📄 Package list backed up: {path}",
+    "用 uv 裝回套件": "Reinstall packages with uv",
+    "✔ 重建完成": "✔ Rebuild complete",
+    "⚠ 以下舊檔案無法刪除，可稍後手動刪除：\n{paths}":
+        "⚠ These old files could not be deleted; you can delete them manually later:\n{paths}",
+    "↩ 重建失敗，正在還原原本的環境…": "↩ Rebuild failed, restoring the original environment…",
+    "✔ 已還原，環境維持原狀。": "✔ Restored; the environment is unchanged.",
+    "✖ 無法完全還原，原本的檔案保留在環境資料夾內名稱結尾為 {suffix} 的資料夾。":
+        "✖ Could not fully restore. The original files are kept in the environment folder under names ending in {suffix}.",
+    "✖ 無法還原 {path}：{error}": "✖ Could not restore {path}: {error}",
     # 關於
     "關於": "About",
     "Python 虛擬環境圖形化管理工具 — 建立環境、管理套件與匯出 requirements.txt。":
@@ -333,6 +415,112 @@ class DetectWorker(QThread):
             result.append((ver, real))
         result.sort(key=lambda x: version_key(x[0]), reverse=True)
         self.found.emit(result)
+
+
+# ---------------------------------------------------------------- 套件安裝工具（pip / uv）
+UV_DOCS_URL = "https://docs.astral.sh/uv/"
+UV_INSTALL_URL = "https://docs.astral.sh/uv/getting-started/installation/"
+
+
+def run_quiet(cmd) -> str | None:
+    """執行指令並回傳 stdout；失敗回傳 None。"""
+    try:
+        out = subprocess.run(cmd, capture_output=True, text=True, encoding="utf-8",
+                             errors="replace", timeout=10, creationflags=NO_WINDOW)
+        return out.stdout.strip() if out.returncode == 0 else None
+    except Exception:
+        return None
+
+
+def uv_candidates(manual: str = ""):
+    """可能的 uv 執行檔位置；GUI 啟動時的 PATH 可能沒有新裝的 uv，所以也找常見安裝位置。"""
+    exe = "uv.exe" if IS_WIN else "uv"
+    home = Path.home()
+    cands = [manual] if manual else []
+    cands.append(shutil.which("uv") or "")
+    cands += [str(home / ".local" / "bin" / exe),          # 官方安裝腳本
+              str(home / ".cargo" / "bin" / exe)]
+    if IS_WIN:
+        cands.append(str(Path(os.environ.get("LOCALAPPDATA", "")) / "Microsoft" / "WinGet" / "Links" / exe))
+    else:
+        cands += ["/opt/homebrew/bin/uv", "/usr/local/bin/uv"]
+    return [c for c in cands if c and os.path.isfile(c)]
+
+
+class UvInfo:
+    """偵測到的 uv：路徑、版本與預設快取位置（未設定 VenvCreator 的快取位置時 uv 會用的）。"""
+    path = None
+    version = None
+    default_cache = None
+
+    @classmethod
+    def detect(cls, manual: str = "") -> bool:
+        cls.path = cls.version = cls.default_cache = None
+        for cand in uv_candidates(manual):
+            out = run_quiet([cand, "--version"])          # 例如 "uv 0.9.5 (abc123 2025-10-01)"
+            if out and out.startswith("uv"):
+                parts = out.split()
+                cls.path = cand
+                cls.version = parts[1] if len(parts) > 1 else out
+                cls.default_cache = run_quiet([cand, "cache", "dir"])
+                return True
+        return False
+
+
+def use_uv(settings: dict) -> bool:
+    """選了 uv 而且有偵測到 uv 時才用 uv，否則一律用 pip。"""
+    return settings.get("installer") == "uv" and bool(UvInfo.path)
+
+
+def installer_note(settings: dict) -> str | None:
+    """記錄區開頭顯示目前使用的安裝工具。"""
+    if use_uv(settings):
+        return tr("使用 uv {v}", v=UvInfo.version)
+    if settings.get("installer") == "uv":
+        return tr("⚠ 找不到 uv，改用 pip（可到「設定」分頁重新偵測）")
+    return None
+
+
+def pkg_command(settings: dict, python: str, args: list):
+    """組出套件指令，回傳 (程式, 參數)。
+    pip：python -m pip <args>
+    uv ：uv pip <子指令> --python <python> <其餘參數>（可直接操作 python -m venv 建的環境）"""
+    if use_uv(settings):
+        sub = args[0]
+        rest = [a for a in args[1:] if a != "-y"]     # uv pip uninstall 不會詢問，也不接受 -y
+        return UvInfo.path, ["pip", sub, "--python", python, *rest]
+    return python, ["-m", "pip", *args, "--disable-pip-version-check"]
+
+
+def same_drive(a: str, b: str) -> bool:
+    """Windows 上比較兩個路徑是否在同一個磁碟；其他平台交給 uv 自己判斷。"""
+    if not IS_WIN:
+        return True
+    da = os.path.splitdrive(os.path.abspath(a))[0].lower()
+    db = os.path.splitdrive(os.path.abspath(b))[0].lower()
+    return da == db
+
+
+def process_env(settings: dict, target: str = "") -> dict:
+    """子程序的環境變數：uv 模式時帶入快取位置，跨磁碟時改用複製模式。"""
+    env = dict(os.environ)
+    env["NO_COLOR"] = "1"                     # 記錄區不顯示 ANSI 色碼
+    if use_uv(settings):
+        cache = settings.get("uv_cache_dir", "").strip()
+        if cache:
+            env["UV_CACHE_DIR"] = cache
+        cache = cache or UvInfo.default_cache or ""
+        # 快取和環境不在同一個磁碟時無法 hardlink，直接用複製模式，uv 就不會每次警告
+        if cache and target and "UV_LINK_MODE" not in env and not same_drive(cache, target):
+            env["UV_LINK_MODE"] = "copy"
+    return env
+
+
+def apply_env(proc: QProcess, env: dict):
+    qenv = QProcessEnvironment()
+    for k, v in env.items():
+        qenv.insert(k, v)
+    proc.setProcessEnvironment(qenv)
 
 
 # ---------------------------------------------------------------- 深色主題
@@ -466,6 +654,7 @@ class TranslatablePage(QWidget):
 class CreatePage(TranslatablePage):
     """分頁一：建立虛擬環境"""
     env_created = Signal(str)  # 建立成功後送出新環境的 python 路徑
+    open_settings = Signal()   # 點「更改」連結時切到「設定」分頁
 
     def __init__(self, settings: dict):
         super().__init__()
@@ -592,6 +781,11 @@ class CreatePage(TranslatablePage):
         self.live("btn_create", self.btn_create.setText, lambda: tr("建立環境"))
         self.btn_create.setObjectName("primary")
         self.btn_create.clicked.connect(self.create_env)
+        self.lbl_installer = QLabel()
+        self.lbl_installer.setTextFormat(Qt.RichText)
+        self.lbl_installer.linkActivated.connect(lambda _link: self.open_settings.emit())
+        self.update_installer_label()
+        hb.addWidget(self.lbl_installer)
         hb.addStretch()
         hb.addWidget(self.btn_open)
         hb.addWidget(self.btn_create)
@@ -679,6 +873,20 @@ class CreatePage(TranslatablePage):
         t = self.target_path()
         return t / "Scripts" / "python.exe" if IS_WIN else t / "bin" / "python"
 
+    def update_installer_label(self):
+        """按鈕列左邊顯示目前用 pip 還是 uv 安裝套件（設定改變時由主視窗呼叫）。"""
+        self.live("installer", self.lbl_installer.setText, self.render_installer)
+
+    def render_installer(self):
+        if use_uv(self.settings):
+            tool = f'<b style="color:#2e8b57;">uv {UvInfo.version}</b>'
+        elif self.settings.get("installer") == "uv":
+            tool = f'<b>pip</b> <span style="color:#e0a030;">{tr("（找不到 uv，暫時改用 pip）")}</span>'
+        else:
+            tool = "<b>pip</b>"
+        link = f'<a href="settings" style="color:#4d90fe; text-decoration:none;">{tr("更改")}</a>'
+        return f'<span style="color:#9aa0a6;">{tr("套件安裝工具：")}</span>{tool}&nbsp;&nbsp;{link}'
+
     def open_folder(self):
         p = str(self.target_path())
         if IS_WIN:
@@ -725,16 +933,20 @@ class CreatePage(TranslatablePage):
             args.append("--system-site-packages")
         if clear:
             args.append("--clear")
+        # 環境一律用 python -m venv 建立（內含 pip），套件步驟依設定用 pip 或 uv
         self.steps = [(tr("建立虛擬環境"), py, args)]
         env_py = str(self.env_python())
         if self.chk_upgrade.isChecked():
-            self.steps.append((tr("升級 pip"), env_py,
-                               ["-m", "pip", "install", "--upgrade", "pip", "setuptools", "wheel"]))
+            self.steps.append((tr("升級 pip"), *pkg_command(
+                self.settings, env_py, ["install", "--upgrade", "pip", "setuptools", "wheel"])))
         if self.chk_req.isChecked():
-            self.steps.append((tr("安裝 requirements"), env_py,
-                               ["-m", "pip", "install", "-r", req]))
+            self.steps.append((tr("安裝 requirements"), *pkg_command(
+                self.settings, env_py, ["install", "-r", req])))
 
         self.log.clear()
+        note = installer_note(self.settings)
+        if note:
+            self.append(note)
         self.set_busy(True)
         self.run_next_step()
 
@@ -743,12 +955,13 @@ class CreatePage(TranslatablePage):
             self.finish(True)
             return
         title, prog, args = self.steps.pop(0)
-        self.append(f"\n▶ {title}\n$ {prog} {' '.join(args)}")
+        self.append(f"\n▶ {title}\n$ {prog} {' '.join(args)}\n")   # 結尾換行：輸出從下一行開始
         self.proc = QProcess(self)
         self.proc.setProcessChannelMode(QProcess.MergedChannels)
         self.proc.readyReadStandardOutput.connect(self.read_output)
         self.proc.finished.connect(self.step_finished)
         self.proc.errorOccurred.connect(self.proc_error)
+        apply_env(self.proc, process_env(self.settings, str(self.target_path())))
         self.proc.start(prog, args)
 
     def read_output(self):
@@ -842,6 +1055,49 @@ def parse_requirements(path: str) -> list:
     return names
 
 
+REBUILD_SUFFIX = ".rebuild-old"
+
+
+def read_pyvenv_cfg(env: Path) -> dict:
+    """讀取 pyvenv.cfg（key = value），key 一律小寫。"""
+    cfg = {}
+    text = (env / "pyvenv.cfg").read_text(encoding="utf-8", errors="replace")
+    for line in text.splitlines():
+        if "=" in line:
+            k, v = line.split("=", 1)
+            cfg[k.strip().lower()] = v.strip()
+    return cfg
+
+
+def venv_base_python(cfg: dict) -> str | None:
+    """找出建立這個 venv 的 Python（pyvenv.cfg 的 executable 或 home）。"""
+    cands = []
+    if cfg.get("executable"):
+        cands.append(cfg["executable"])
+    home = cfg.get("home")
+    if home:
+        names = ("python.exe",) if IS_WIN else ("python3", "python")
+        cands += [os.path.join(home, n) for n in names]
+    for c in cands:
+        if os.path.isfile(c) and probe_python(c):
+            return c
+    return None
+
+
+def venv_managed_parts(env: Path) -> list:
+    """venv 自己管理的檔案與資料夾；重建時只動這些，使用者放在環境裡的其他檔案（如 Code）不動。"""
+    names = (["Lib", "Scripts", "Include", "pyvenv.cfg"] if IS_WIN
+             else ["lib", "lib64", "bin", "include", "pyvenv.cfg"])
+    return [env / n for n in names if (env / n).exists() or (env / n).is_symlink()]
+
+
+def remove_path(p: Path):
+    if p.is_dir() and not p.is_symlink():
+        shutil.rmtree(p)
+    elif p.exists() or p.is_symlink():
+        p.unlink()
+
+
 def resolve_python(path: str) -> str:
     """接受 python 執行檔或虛擬環境資料夾，回傳 python 執行檔路徑。"""
     p = Path(path.strip().strip('"'))
@@ -860,7 +1116,10 @@ class ManagePage(TranslatablePage):
         self.settings = settings
         self.proc = None
         self.installed = {}      # 正規化名稱 -> (原名, 版本)
+        self.outdated = {}       # 正規化名稱 -> 最新版本（檢查更新後才有）
+        self.outdated_checked = False
         self.pkg_checks = {}     # 正規化名稱 -> QCheckBox
+        self.rebuild_moves = []  # 重建時改名保留的 (原路徑, 備份路徑)
         self._build_ui()
         saved = self.settings.get("manage_python")
         if saved and os.path.isfile(saved):
@@ -879,12 +1138,17 @@ class ManagePage(TranslatablePage):
         btn_browse.clicked.connect(self.pick_python)
         self.btn_reload = self.make(QPushButton, "重新整理")
         self.btn_reload.clicked.connect(lambda: self.set_python(self.ed_py.text()))
+        self.btn_rebuild = self.make(QPushButton, "用 uv 重建…")
+        self.bind(self.btn_rebuild.setToolTip,
+                  "重新建立這個虛擬環境，並用 uv 裝回相同版本的套件（從 uv 快取 hardlink，可省空間）。環境裡的其他檔案（如 Code）不會動到，失敗會自動還原。")
+        self.btn_rebuild.clicked.connect(self.rebuild_with_uv)
         self.lbl_info = QLabel()
         self.set_info(lambda: tr("尚未選擇環境"), "#9aa0a6")
         l1.addWidget(self.ed_py, 0, 0)
         l1.addWidget(btn_browse, 0, 1)
         l1.addWidget(self.btn_reload, 0, 2)
-        l1.addWidget(self.lbl_info, 1, 0, 1, 3)
+        l1.addWidget(self.btn_rebuild, 0, 3)
+        l1.addWidget(self.lbl_info, 1, 0, 1, 4)
         root.addWidget(g1)
 
         split = QSplitter(Qt.Horizontal)
@@ -897,10 +1161,23 @@ class ManagePage(TranslatablePage):
         self.ed_filter = QLineEdit()
         self.bind(self.ed_filter.setPlaceholderText, "搜尋套件…")
         self.ed_filter.textChanged.connect(self.apply_filter)
-        self.table = QTableWidget(0, 2)
-        self.live("table_headers", self.table.setHorizontalHeaderLabels, lambda: [tr("套件"), tr("版本")])
+        self.chk_outdated = self.make(QCheckBox, "只顯示可更新")
+        self.bind(self.chk_outdated.setToolTip, "勾選後可按 Ctrl+A 全選，再按「升級選取」一次升級")
+        self.chk_outdated.setEnabled(False)
+        self.chk_outdated.toggled.connect(self.apply_filter)
+        self.btn_check = self.make(QPushButton, "檢查更新")
+        self.bind(self.btn_check.setToolTip, "連到 PyPI 查詢哪些已安裝套件有新版本")
+        self.btn_check.clicked.connect(self.check_updates)
+        hb_filter = QHBoxLayout()
+        hb_filter.addWidget(self.ed_filter, 1)
+        hb_filter.addWidget(self.chk_outdated)
+        hb_filter.addWidget(self.btn_check)
+        self.table = QTableWidget(0, 3)
+        self.live("table_headers", self.table.setHorizontalHeaderLabels,
+                  lambda: [tr("套件"), tr("版本"), tr("最新版本")])
         self.table.horizontalHeader().setSectionResizeMode(0, QHeaderView.Stretch)
         self.table.horizontalHeader().setSectionResizeMode(1, QHeaderView.ResizeToContents)
+        self.table.horizontalHeader().setSectionResizeMode(2, QHeaderView.ResizeToContents)
         self.table.verticalHeader().setVisible(False)
         self.table.setEditTriggers(QAbstractItemView.NoEditTriggers)
         self.table.setSelectionBehavior(QAbstractItemView.SelectRows)
@@ -918,7 +1195,7 @@ class ManagePage(TranslatablePage):
         hb2.addWidget(self.btn_uninstall)
         hb2.addStretch()
         hb2.addWidget(self.btn_freeze)
-        l2.addWidget(self.ed_filter)
+        l2.addLayout(hb_filter)
         l2.addWidget(self.table, 1)
         l2.addLayout(hb2)
         split.addWidget(g2)
@@ -1105,6 +1382,8 @@ class ManagePage(TranslatablePage):
     def set_python(self, path: str):
         path = resolve_python(path)
         self.ed_py.setText(path)
+        self.outdated = {}               # 換環境（或重建後）要重新檢查更新
+        self.outdated_checked = False
         info = probe_python(path) if path else None
         if not info:
             self.set_info(lambda: tr("⚠ 無法執行這個 Python"), "#e0a030")
@@ -1122,15 +1401,19 @@ class ManagePage(TranslatablePage):
         self.refresh_list()
 
     def refresh_list(self):
-        """用 pip list 讀取已安裝套件（非同步）。"""
+        """用 pip list / uv pip list 讀取已安裝套件（非同步）。"""
         if not self.python():
             return
         self.set_busy(True)
         self.set_installed_title(lambda: tr("已安裝套件（讀取中…）"))
+        self.list_by_uv = use_uv(self.settings)
+        prog, args = pkg_command(self.settings, self.python(), ["list", "--format=json"])
         p = QProcess(self)
         p.finished.connect(lambda code, _s, p=p: self.on_list_done(p, code))
-        p.start(self.python(), ["-m", "pip", "list", "--format=json",
-                                "--disable-pip-version-check"])
+        p.errorOccurred.connect(
+            lambda e, p=p: e == QProcess.FailedToStart and self.on_list_done(p, -1))
+        apply_env(p, process_env(self.settings, self.python()))
+        p.start(prog, args)
         self.list_proc = p
 
     def on_list_done(self, p, code):
@@ -1143,28 +1426,84 @@ class ManagePage(TranslatablePage):
         except ValueError:
             pass
         if code != 0:
-            self.append(tr("✖ 讀取套件失敗：{error}", error=err.strip() or tr("這個環境可能沒有 pip")))
+            hint = tr("結束代碼 {code}", code=code) if self.list_by_uv else tr("這個環境可能沒有 pip")
+            self.append(tr("✖ 讀取套件失敗：{error}", error=err.strip() or hint))
+        # 升級後已是最新版、或已被移除的套件，不再列為可更新
+        self.outdated = {k: v for k, v in self.outdated.items()
+                         if k in self.installed and self.installed[k][1] != v}
+        self.populate_table()
+        self.mark_installed()
+        self.set_busy(False)
+
+    def populate_table(self):
         self.table.setSortingEnabled(False)
         self.table.setRowCount(len(self.installed))
-        for r, (name, ver) in enumerate(sorted(self.installed.values(), key=lambda x: x[0].lower())):
-            self.table.setItem(r, 0, QTableWidgetItem(name))
-            self.table.setItem(r, 1, QTableWidgetItem(ver))
+        for r, (key, (name, ver)) in enumerate(sorted(self.installed.items(), key=lambda x: x[1][0].lower())):
+            it_name, it_ver = QTableWidgetItem(name), QTableWidgetItem(ver)
+            it_latest = QTableWidgetItem(self.outdated.get(key, ""))
+            it_name.setData(Qt.UserRole, key)
+            if key in self.outdated:
+                tip = tr("可更新：{old} → {new}", old=ver, new=self.outdated[key])
+                for it in (it_name, it_ver, it_latest):
+                    it.setToolTip(tip)
+                it_latest.setForeground(QColor("#e0a030"))
+            self.table.setItem(r, 0, it_name)
+            self.table.setItem(r, 1, it_ver)
+            self.table.setItem(r, 2, it_latest)
         self.table.setSortingEnabled(True)
         self.table.sortItems(0, Qt.AscendingOrder)
-        count = len(self.installed)
-        self.set_installed_title(lambda: tr("已安裝套件（{n}）", n=count))
+        count, n_out, checked = len(self.installed), len(self.outdated), self.outdated_checked
+        self.set_installed_title(lambda: tr("已安裝套件（{n}，可更新 {m}）", n=count, m=n_out)
+                                 if checked else tr("已安裝套件（{n}）", n=count))
+        self.chk_outdated.setEnabled(checked)
         self.apply_filter()
-        self.mark_installed()
+
+    def check_updates(self):
+        """用 pip / uv pip list --outdated 查詢可更新的套件（非同步，需要連網）。"""
+        if not self.python():
+            return
+        self.set_busy(True)
+        self.set_installed_title(lambda: tr("已安裝套件（檢查更新中…）"))
+        prog, args = pkg_command(self.settings, self.python(), ["list", "--outdated", "--format=json"])
+        self.append("\n" + tr("🔍 檢查更新中（需要連網）…") + f"\n$ {prog} {' '.join(args)}")
+        p = QProcess(self)
+        p.finished.connect(lambda code, _s, p=p: self.on_check_done(p, code))
+        p.errorOccurred.connect(
+            lambda e, p=p: e == QProcess.FailedToStart and self.on_check_done(p, -1))
+        apply_env(p, process_env(self.settings, self.python()))
+        p.start(prog, args)
+        self.check_proc = p
+
+    def on_check_done(self, p, code):
+        out = bytes(p.readAllStandardOutput()).decode("utf-8", errors="replace")
+        err = bytes(p.readAllStandardError()).decode("utf-8", errors="replace")
+        try:
+            items = json.loads(out) if code == 0 else None
+        except ValueError:
+            items = None
+        if items is None:
+            self.append(tr("✖ 檢查更新失敗：{error}", error=err.strip() or tr("結束代碼 {code}", code=code)))
+        else:
+            self.outdated = {norm_pkg(i["name"]): i["latest_version"] for i in items
+                             if norm_pkg(i["name"]) in self.installed}
+            self.outdated_checked = True
+            n = len(self.outdated)
+            self.append(tr("✔ 有 {n} 個套件可更新", n=n) if n else tr("✔ 所有套件都是最新版本"))
+        self.populate_table()
         self.set_busy(False)
 
     def apply_filter(self):
         kw = self.ed_filter.text().strip().lower()
+        only_out = self.chk_outdated.isChecked() and self.chk_outdated.isEnabled()
         for r in range(self.table.rowCount()):
             it = self.table.item(r, 0)
-            self.table.setRowHidden(r, bool(kw) and kw not in it.text().lower())
+            hide = ((bool(kw) and kw not in it.text().lower())
+                    or (only_out and it.data(Qt.UserRole) not in self.outdated))
+            self.table.setRowHidden(r, hide)
 
     def selected_packages(self):
-        rows = {i.row() for i in self.table.selectedIndexes()}
+        # 略過被搜尋 / 篩選隱藏的列（Ctrl+A 會連隱藏的列一起選取）
+        rows = {i.row() for i in self.table.selectedIndexes() if not self.table.isRowHidden(i.row())}
         return [self.table.item(r, 0).text() for r in sorted(rows)]
 
     # pip 動作 ------------------------------------------------------------
@@ -1202,20 +1541,32 @@ class ManagePage(TranslatablePage):
                                               tr("文字檔 (*.txt)"))
         if not path:
             return
-        r = subprocess.run([self.python(), "-m", "pip", "freeze", "--disable-pip-version-check"],
-                           capture_output=True, text=True, creationflags=NO_WINDOW)
+        prog, args = pkg_command(self.settings, self.python(), ["freeze"])
+        try:
+            r = subprocess.run([prog, *args], capture_output=True, text=True, encoding="utf-8",
+                               errors="replace", creationflags=NO_WINDOW,
+                               env=process_env(self.settings, self.python()))
+        except OSError as e:
+            self.append(tr("✖ 匯出失敗：{error}", error=e))
+            return
         if r.returncode != 0:
             self.append(tr("✖ 匯出失敗：{error}", error=r.stderr.strip()))
             return
-        Path(path).write_text(r.stdout, encoding="utf-8")
-        self.append(tr("✔ 已匯出 {n} 個套件到 {path}", n=len(r.stdout.splitlines()), path=path))
+        lines = r.stdout.splitlines()
+        if use_uv(self.settings):
+            # pip freeze 預設不列出 pip / setuptools / wheel，uv 會列出，這裡過濾成一樣的結果
+            lines = [ln for ln in lines
+                     if norm_pkg(re.split(r"[=<>@ ]", ln, maxsplit=1)[0]) not in ("pip", "setuptools", "wheel")]
+        Path(path).write_text("\n".join(lines) + ("\n" if lines else ""), encoding="utf-8")
+        self.append(tr("✔ 已匯出 {n} 個套件到 {path}", n=len(lines), path=path))
 
     def run_pip(self, args, title):
         if not self.python():
             QMessageBox.warning(self, tr("未選擇環境"), tr("請先選擇 python.exe。"))
             return
-        args = ["-m", "pip", *args, "--disable-pip-version-check"]
-        self.append(f"\n▶ {title}\n$ {self.python()} {' '.join(args)}")
+        prog, args = pkg_command(self.settings, self.python(), args)
+        note = installer_note(self.settings)
+        self.append(f"\n▶ {title}" + (f"  ({note})" if note else "") + f"\n$ {prog} {' '.join(args)}\n")
         self.set_busy(True)
         self.proc = QProcess(self)
         self.proc.setProcessChannelMode(QProcess.MergedChannels)
@@ -1223,7 +1574,8 @@ class ManagePage(TranslatablePage):
         self.proc.finished.connect(self.on_pip_done)
         self.proc.errorOccurred.connect(
             lambda e: e == QProcess.FailedToStart and self.on_pip_done(-1, None))
-        self.proc.start(self.python(), args)
+        apply_env(self.proc, process_env(self.settings, self.python()))
+        self.proc.start(prog, args)
 
     def read_output(self):
         data = bytes(self.proc.readAllStandardOutput())
@@ -1234,6 +1586,165 @@ class ManagePage(TranslatablePage):
         self.log.insertPlainText(text)
         self.log.ensureCursorVisible()
 
+    # 用 uv 重建 ------------------------------------------------------------
+    def rebuild_with_uv(self):
+        """備份套件清單 → 把 venv 自己的資料夾改名保留 → python -m venv 重建 → uv 裝回相同版本。
+        成功才刪掉舊資料夾，任何一步失敗都改回原名還原。"""
+        py = self.python()
+        if not use_uv(self.settings):
+            QMessageBox.information(self, tr("用 uv 重建"), tr("請先到「設定」分頁選擇 uv 作為套件安裝工具。"))
+            return
+        env = Path(py).parent.parent
+        if not (env / "pyvenv.cfg").is_file():
+            QMessageBox.warning(self, tr("用 uv 重建"), tr("只能重建虛擬環境（找不到 pyvenv.cfg），系統 Python 不能重建。"))
+            return
+        if os.path.normcase(os.path.realpath(env)) == os.path.normcase(os.path.realpath(sys.prefix)):
+            QMessageBox.warning(self, tr("用 uv 重建"), tr("VenvCreator 正在使用這個環境執行，不能重建它。"))
+            return
+        leftovers = [p for p in env.iterdir() if p.name.endswith(REBUILD_SUFFIX)]
+        if leftovers:
+            QMessageBox.warning(self, tr("用 uv 重建"), tr(
+                "環境裡有上次重建留下的備份，請先確認後手動處理：\n\n{paths}",
+                paths="\n".join(str(p) for p in leftovers)))
+            return
+        cfg = read_pyvenv_cfg(env)
+        base = venv_base_python(cfg)
+        if not base:
+            QMessageBox.warning(self, tr("用 uv 重建"), tr(
+                "找不到建立這個環境的 Python（{home}），無法重建。",
+                home=cfg.get("executable") or cfg.get("home") or "?"))
+            return
+
+        # 目前的套件清單
+        prog, args = pkg_command(self.settings, py, ["freeze"])
+        try:
+            r = subprocess.run([prog, *args], capture_output=True, text=True, encoding="utf-8",
+                               errors="replace", creationflags=NO_WINDOW,
+                               env=process_env(self.settings, py))
+        except OSError as e:
+            self.append(tr("✖ 讀取套件失敗：{error}", error=e))
+            return
+        if r.returncode != 0:
+            self.append(tr("✖ 讀取套件失敗：{error}", error=r.stderr.strip()))
+            return
+        lines = [ln for ln in r.stdout.splitlines() if ln.strip()]
+        risky = [ln for ln in lines if ln.startswith("-e") or "@ file:" in ln]
+
+        # 確認
+        old_ver = cfg.get("version_info") or cfg.get("version") or "?"
+        new_ver = (probe_python(base) or ("?",))[0]
+        msg = tr("用 uv 重建這個環境？\n\n環境：{env}\nPython：{base}\n套件：{n} 個（裝回相同版本）",
+                 env=env, base=base, n=len(lines))
+        if old_ver.split(".")[:2] != new_ver.split(".")[:2]:
+            msg += "\n\n" + tr("⚠ Python 版本會改變：{old} → {new}，部分套件可能裝不回去。", old=old_ver, new=new_ver)
+        cache = self.settings.get("uv_cache_dir", "").strip() or UvInfo.default_cache or ""
+        if cache and not same_drive(cache, str(env)):
+            msg += "\n\n" + tr("⚠ uv 快取（{cache}）與環境不在同一個磁碟，會改用複製安裝，無法省空間。可到「設定」分頁更改快取位置。", cache=cache)
+        if risky:
+            msg += "\n\n" + tr("⚠ 以下套件來自本機路徑或可編輯安裝，原始檔不在時會裝不回去（失敗會自動還原）：\n{pkgs}",
+                               pkgs="\n".join(risky[:8]) + ("\n…" if len(risky) > 8 else ""))
+        msg += "\n\n" + tr("環境裡的其他檔案（例如 Code）不會動到；任何一步失敗都會自動還原。")
+        if QMessageBox.question(self, tr("用 uv 重建"), msg) != QMessageBox.Yes:
+            return
+
+        # 備份套件清單（留在環境資料夾，之後也可以手動裝回）
+        stamp = datetime.now().strftime("%Y%m%d-%H%M%S")
+        backup = env / f"requirements-before-rebuild-{stamp}.txt"
+        try:
+            backup.write_text("\n".join(lines) + "\n", encoding="utf-8")
+        except OSError as e:
+            self.append(tr("✖ 無法寫入備份：{error}", error=e))
+            return
+
+        # 把 venv 自己的資料夾改名保留；有檔案被其他程式占用時改名會失敗，全部改回並中止
+        self.rebuild_moves = []
+        for part in venv_managed_parts(env):
+            old = part.with_name(part.name + REBUILD_SUFFIX)
+            try:
+                part.rename(old)
+                self.rebuild_moves.append((part, old))
+            except OSError as e:
+                self.restore_rebuild()
+                QMessageBox.warning(self, tr("用 uv 重建"), tr(
+                    "無法移動 {path}：{error}\n\n這個環境可能正被其他程式使用（例如終端機、VS Code、Jupyter），請關閉後再試。",
+                    path=part, error=e))
+                return
+
+        self.log.clear()
+        self.append(tr("📄 已備份套件清單：{path}", path=backup))
+        venv_args = ["-m", "venv", str(env)]
+        if cfg.get("include-system-site-packages", "").lower() == "true":
+            venv_args.append("--system-site-packages")
+        steps = [(tr("建立虛擬環境"), base, venv_args)]
+        if lines:
+            steps.append((tr("用 uv 裝回套件"), *pkg_command(self.settings, py, ["install", "-r", str(backup)])))
+        self.run_chain(steps, self.rebuild_finished)
+
+    def rebuild_finished(self, ok):
+        if ok:
+            failed = []
+            for _part, old in self.rebuild_moves:
+                try:
+                    remove_path(old)
+                except OSError:
+                    failed.append(str(old))
+            self.rebuild_moves = []
+            self.append("\n" + tr("✔ 重建完成"))
+            if failed:
+                self.append(tr("⚠ 以下舊檔案無法刪除，可稍後手動刪除：\n{paths}", paths="\n".join(failed)))
+        else:
+            self.append("\n" + tr("↩ 重建失敗，正在還原原本的環境…"))
+            if self.restore_rebuild():
+                self.append(tr("✔ 已還原，環境維持原狀。"))
+            else:
+                self.append(tr("✖ 無法完全還原，原本的檔案保留在環境資料夾內名稱結尾為 {suffix} 的資料夾。",
+                               suffix=REBUILD_SUFFIX))
+        self.set_python(self.python())
+
+    def restore_rebuild(self) -> bool:
+        """刪掉新建的部分，把改名保留的資料夾改回原名。"""
+        ok = True
+        for part, old in reversed(self.rebuild_moves):
+            try:
+                remove_path(part)
+                old.rename(part)
+            except OSError as e:
+                ok = False
+                self.append(tr("✖ 無法還原 {path}：{error}", path=part, error=e))
+        if ok:
+            self.rebuild_moves = []
+        return ok
+
+    def run_chain(self, steps, on_done):
+        """依序執行多個步驟，任何一步失敗就停止；結束時呼叫 on_done(成功與否)。"""
+        self.chain_steps = list(steps)
+        self.chain_done = on_done
+        self.set_busy(True)
+        self.chain_next()
+
+    def chain_next(self):
+        if not self.chain_steps:
+            self.chain_done(True)
+            return
+        title, prog, args = self.chain_steps.pop(0)
+        self.append(f"\n▶ {title}\n$ {prog} {' '.join(args)}\n")
+        self.proc = QProcess(self)
+        self.proc.setProcessChannelMode(QProcess.MergedChannels)
+        self.proc.readyReadStandardOutput.connect(self.read_output)
+        self.proc.finished.connect(self.chain_step_done)
+        self.proc.errorOccurred.connect(
+            lambda e: e == QProcess.FailedToStart and self.chain_step_done(-1, None))
+        apply_env(self.proc, process_env(self.settings, self.python()))
+        self.proc.start(prog, args)
+
+    def chain_step_done(self, code, _status):
+        if code == 0:
+            self.chain_next()
+        else:
+            self.append(tr("✖ 失敗，結束代碼 {code}", code=code))
+            self.chain_steps = []
+            self.chain_done(False)
+
     def on_pip_done(self, code, _status):
         self.append(tr("✔ 完成") if code == 0 else tr("✖ 失敗，結束代碼 {code}", code=code))
         self.refresh_list()
@@ -1241,12 +1752,138 @@ class ManagePage(TranslatablePage):
     def set_busy(self, busy):
         has_py = bool(self.python())
         for b in (self.btn_install, self.btn_upgrade, self.btn_uninstall,
-                  self.btn_freeze, self.btn_reload):
+                  self.btn_freeze, self.btn_reload, self.btn_rebuild, self.btn_check):
             b.setEnabled(not busy and has_py)
         self.live("btn_install", self.btn_install.setText, lambda: tr("執行中…" if busy else "安裝"))
 
     def append(self, s):
         self.log.appendPlainText(s)
+
+
+# ---------------------------------------------------------------- 設定
+class SettingsPage(TranslatablePage):
+    """分頁三：套件安裝工具（pip / uv）與 uv 快取位置"""
+    installer_changed = Signal()   # 選擇的工具或 uv 偵測結果改變
+
+    def __init__(self, settings: dict):
+        super().__init__()
+        self.settings = settings
+        self._build_ui()
+        self.detect_uv()
+
+    def _build_ui(self):
+        root = QVBoxLayout(self)
+
+        # 安裝工具
+        g1 = self.make(QGroupBox, "套件安裝工具")
+        l1 = QGridLayout(g1)
+        self.rb_pip = self.make(QRadioButton, "pip（Python 內建）")
+        self.rb_uv = self.make(QRadioButton, "uv（速度快很多，需另外安裝）")
+        self.rb_group = QButtonGroup(self)
+        self.rb_group.addButton(self.rb_pip)
+        self.rb_group.addButton(self.rb_uv)
+        self.rb_group.buttonToggled.connect(self.on_installer_changed)
+        self.lbl_uv = QLabel()
+        self.lbl_uv.setWordWrap(True)
+        self.lbl_uv.setOpenExternalLinks(True)
+        self.lbl_uv.setTextInteractionFlags(Qt.TextBrowserInteraction)
+        btn_detect = self.make(QPushButton, "重新偵測")
+        btn_detect.clicked.connect(lambda: self.detect_uv(announce=True))
+        btn_pick = self.make(QPushButton, "手動指定…")
+        btn_pick.clicked.connect(self.pick_uv)
+        note = self.make(QLabel, "環境一律用 python -m venv 建立（內含 pip）；選 uv 時，安裝 requirements 與「管理環境」分頁的套件操作改用 uv pip。既有的虛擬環境不需轉換，可直接用 uv 管理。")
+        note.setWordWrap(True)
+        note.setObjectName("aboutMuted")
+        l1.addWidget(self.rb_pip, 0, 0, 1, 3)
+        l1.addWidget(self.rb_uv, 1, 0, 1, 3)
+        l1.addWidget(self.lbl_uv, 2, 0)
+        l1.addWidget(btn_detect, 2, 1)
+        l1.addWidget(btn_pick, 2, 2)
+        l1.addWidget(note, 3, 0, 1, 3)
+        l1.setColumnStretch(0, 1)
+        root.addWidget(g1)
+
+        # uv 快取位置
+        self.g_cache = self.make(QGroupBox, "uv 快取位置")
+        l2 = QGridLayout(self.g_cache)
+        self.ed_cache = QLineEdit(self.settings.get("uv_cache_dir", ""))
+        self.ed_cache.editingFinished.connect(self.save_cache)
+        btn_browse = self.make(QPushButton, "瀏覽…")
+        btn_browse.clicked.connect(self.pick_cache)
+        btn_default = self.make(QPushButton, "使用預設")
+        btn_default.clicked.connect(lambda: (self.ed_cache.clear(), self.save_cache()))
+        hint = self.make(QLabel, "快取與虛擬環境在同一個磁碟時，uv 會用 hardlink 安裝（最快、幾乎不佔額外空間）；不同磁碟時會自動改用複製。留空則使用 uv 的預設值（或 UV_CACHE_DIR / uv.toml 的設定）。更改位置後，舊快取不會搬移，可用 uv cache clean 清除。")
+        hint.setWordWrap(True)
+        hint.setObjectName("aboutMuted")
+        l2.addWidget(self.ed_cache, 0, 0)
+        l2.addWidget(btn_browse, 0, 1)
+        l2.addWidget(btn_default, 0, 2)
+        l2.addWidget(hint, 1, 0, 1, 3)
+        root.addWidget(self.g_cache)
+        root.addStretch(1)
+
+    # uv 偵測 ------------------------------------------------------------
+    def detect_uv(self, announce=False):
+        found = UvInfo.detect(self.settings.get("uv_path", ""))
+        if not found and self.settings.get("uv_path"):   # 手動指定的已失效，改找其他位置
+            self.settings.pop("uv_path", None)
+            found = UvInfo.detect()
+        self.refresh_state()
+        if announce and not found:
+            QMessageBox.information(self, tr("uv"), tr("找不到 uv。安裝後按「重新偵測」，或用「手動指定…」選擇 uv 執行檔。"))
+
+    def pick_uv(self):
+        flt = "uv (uv.exe);;" + tr("所有檔案 (*)") if IS_WIN else tr("所有檔案 (*)")
+        path, _ = QFileDialog.getOpenFileName(self, tr("選擇 uv 執行檔"), "", flt)
+        if not path:
+            return
+        if not UvInfo.detect(path) or os.path.normcase(UvInfo.path) != os.path.normcase(path):
+            QMessageBox.warning(self, tr("無效"), tr("這不是可執行的 uv。"))
+            self.detect_uv()
+            return
+        self.settings["uv_path"] = path
+        save_settings(self.settings)
+        self.refresh_state()
+
+    def refresh_state(self):
+        has_uv = bool(UvInfo.path)
+        self.rb_uv.setEnabled(has_uv)
+        want_uv = self.settings.get("installer") == "uv"
+        self.rb_group.blockSignals(True)
+        (self.rb_uv if want_uv and has_uv else self.rb_pip).setChecked(True)
+        self.rb_group.blockSignals(False)
+        self.g_cache.setEnabled(has_uv)
+        self.live("uv_status", self.lbl_uv.setText, self.render_uv_status)
+        self.live("cache_placeholder", self.ed_cache.setPlaceholderText,
+                  lambda: tr("預設：{path}", path=UvInfo.default_cache) if UvInfo.default_cache else "")
+        self.installer_changed.emit()
+
+    def render_uv_status(self):
+        if UvInfo.path:
+            return f'<span style="color:#2e8b57;">✔</span> ' + tr("已偵測到 uv {v}：{path}",
+                                                                   v=UvInfo.version, path=UvInfo.path)
+        return (f'<span style="color:#e0a030;">⚠ {tr("找不到 uv")}</span>　'
+                f'<a href="{UV_INSTALL_URL}" style="color:#4d90fe; text-decoration:none;">{tr("安裝說明")}</a>')
+
+    # 設定 ------------------------------------------------------------
+    def on_installer_changed(self, _button, checked):
+        # 沒偵測到 uv 時不覆寫使用者原本選的 uv，等裝好 uv 後自動恢復
+        if not checked or not UvInfo.path:
+            return
+        self.settings["installer"] = "uv" if self.rb_uv.isChecked() else "pip"
+        save_settings(self.settings)
+        self.installer_changed.emit()
+
+    def pick_cache(self):
+        start = self.ed_cache.text() or UvInfo.default_cache or ""
+        d = QFileDialog.getExistingDirectory(self, tr("選擇資料夾"), start)
+        if d:
+            self.ed_cache.setText(os.path.normpath(d))
+            self.save_cache()
+
+    def save_cache(self):
+        self.settings["uv_cache_dir"] = self.ed_cache.text().strip()
+        save_settings(self.settings)
 
 
 # ---------------------------------------------------------------- 關於
@@ -1256,6 +1893,7 @@ class AboutPage(TranslatablePage):
     LINKS = (("Python 官方網站", "https://www.python.org/"),
              ("venv 說明文件", "https://docs.python.org/3/library/venv.html"),
              ("pip 說明文件", "https://pip.pypa.io/"),
+             ("uv 說明文件", UV_DOCS_URL),
              ("PyPI", "https://pypi.org/"),
              ("Python 下載", "https://www.python.org/downloads/"))
 
@@ -1352,15 +1990,19 @@ class MainWindow(QWidget):
         set_language(self.settings.get("language"))
         lay = QVBoxLayout(self)
         self.tabs = QTabWidget()
+        self.settings_page = SettingsPage(self.settings)   # 先偵測 uv，管理分頁載入時才會用對工具
         self.create_page = CreatePage(self.settings)
         self.manage_page = ManagePage(self.settings)
         self.tabs.addTab(self.create_page, "")
         self.tabs.addTab(self.manage_page, "")
+        self.tabs.addTab(self.settings_page, "")
         self.about_page = AboutPage()
         self.tabs.addTab(self.about_page, "")
         self.tabs.setCornerWidget(self._build_language_switch(), Qt.TopRightCorner)
         lay.addWidget(self.tabs)
         self.create_page.env_created.connect(self.on_env_created)
+        self.create_page.open_settings.connect(lambda: self.tabs.setCurrentWidget(self.settings_page))
+        self.settings_page.installer_changed.connect(self.create_page.update_installer_label)
         self.retranslate()
 
     def _build_language_switch(self) -> QWidget:
@@ -1395,9 +2037,11 @@ class MainWindow(QWidget):
         self.setWindowTitle(tr("Python 虛擬環境建立工具"))
         self.tabs.setTabText(0, tr("建立環境"))
         self.tabs.setTabText(1, tr("管理環境"))
-        self.tabs.setTabText(2, tr("關於"))
+        self.tabs.setTabText(2, tr("設定"))
+        self.tabs.setTabText(3, tr("關於"))
         self.create_page.retranslate()
         self.manage_page.retranslate()
+        self.settings_page.retranslate()
         self.about_page.retranslate()
 
     def on_env_created(self, py):

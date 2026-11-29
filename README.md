@@ -12,8 +12,10 @@ VenvCreator 是 Python 虛擬環境的深色模式圖形化管理工具，以 Py
 
 - **建立環境**：自動偵測系統上已安裝的 Python 版本，也可手動指定 python 執行檔；可選擇建立位置與環境名稱。
 - **建立選項**：升級 pip / setuptools、包含系統 site-packages、建立 `Code` 資料夾，以及安裝 `requirements.txt`。
-- **管理環境**：選擇 `python.exe` 或虛擬環境資料夾，列出已安裝套件，可搜尋、升級、移除，並匯出 `requirements.txt`。
+- **管理環境**：選擇 `python.exe` 或虛擬環境資料夾，列出已安裝套件，可搜尋、升級、移除，並匯出 `requirements.txt`；按「檢查更新」會列出可更新的套件與最新版本，可只顯示可更新的套件並一次升級。
 - **常用套件**：依分類勾選安裝，已安裝的套件會以綠色勾號標示；可加入自訂套件，或從 `requirements.txt` 匯入。
+- **pip / uv**：在「設定」分頁可改用 [uv](https://docs.astral.sh/uv/) 安裝套件（速度快很多，需另外安裝 uv；偵測到才能選）。環境仍以 `python -m venv` 建立，既有環境也能直接用 uv 管理；可指定 uv 快取位置，與環境放在同一個磁碟時可用 hardlink 安裝。
+- **用 uv 重建**：在「管理環境」一鍵重建既有的 pip 環境，用 uv 裝回相同版本的套件（從快取 hardlink，多個環境可共用、省空間）。只更動 venv 本身的 `Lib` / `Scripts` / `Include` / `pyvenv.cfg`，環境裡的 `Code` 等檔案不受影響；會先備份套件清單，任何一步失敗都自動還原。
 - **記錄設定**：自動記住上次的建立選項、管理的環境與自訂套件。
 - **介面語系**：在視窗右上角切換繁體中文 / English，立即生效。
 
@@ -67,7 +69,7 @@ pyinstaller --noconfirm --onedir --windowed --name VenvCreator --icon logo\venv_
 
 ### 設定檔
 
-設定會存在程式同目錄的 `venv_creator_settings.json`，包含上次的建立選項、管理的環境、自訂套件與介面語系。
+設定會存在程式同目錄的 `venv_creator_settings.json`，包含上次的建立選項、管理的環境、自訂套件、套件安裝工具（pip / uv）、uv 快取位置與介面語系。
 
 ### 授權
 
@@ -87,8 +89,10 @@ VenvCreator is a dark-mode desktop GUI for Python virtual environments, built wi
 
 - **Create Environment**: Detects installed Python versions automatically, or lets you specify a python executable, and lets you choose the location and environment name.
 - **Creation options**: Upgrade pip / setuptools, include system site-packages, create a `Code` folder, and install from `requirements.txt`.
-- **Manage Environments**: Choose a `python.exe` or virtual environment folder to list its installed packages, then search, upgrade, remove, or export them to `requirements.txt`.
+- **Manage Environments**: Choose a `python.exe` or virtual environment folder to list its installed packages, then search, upgrade, remove, or export them to `requirements.txt`. "Check Updates" lists the packages that have newer versions, which you can filter to and upgrade at once.
 - **Common Packages**: Check packages by category to install them, with installed packages marked by a green check. You can add your own packages or import them from `requirements.txt`.
+- **pip / uv**: In the Settings tab you can switch to [uv](https://docs.astral.sh/uv/) for installing packages (much faster; uv is installed separately and can be selected once detected). Environments are still created with `python -m venv`, and existing environments can be managed with uv directly. You can set the uv cache location; keeping it on the same drive as your environments lets uv install with hardlinks.
+- **Rebuild with uv**: In Manage Environments, rebuild an existing pip environment in one click and reinstall the same package versions with uv (hardlinked from the cache, shared across environments to save space). Only the venv's own `Lib` / `Scripts` / `Include` / `pyvenv.cfg` are touched, so files such as `Code` stay as they are; the package list is backed up first and any failure is rolled back automatically.
 - **Saved settings**: Remembers your last creation options, managed environment, and custom packages.
 - **Interface language**: Switch between Traditional Chinese and English from the top-right corner; the change applies immediately.
 
@@ -142,7 +146,7 @@ To publish a new version, update `APP_VERSION` in `venv_creator.py`, then push a
 
 ### Configuration
 
-Settings are stored in `venv_creator_settings.json` next to the program, including your last creation options, managed environment, custom packages, and the interface language.
+Settings are stored in `venv_creator_settings.json` next to the program, including your last creation options, managed environment, custom packages, package installer (pip / uv), uv cache location, and the interface language.
 
 ### License
 
