@@ -47,7 +47,7 @@ from PySide6.QtWidgets import (
 IS_WIN = sys.platform.startswith("win")
 NO_WINDOW = subprocess.CREATE_NO_WINDOW if IS_WIN else 0
 APP_NAME = "VenvCreator"
-APP_VERSION = "1.1.0"
+APP_VERSION = "1.1.1"
 APP_AUTHOR = "DeanLin"
 
 
@@ -286,6 +286,7 @@ EN = {
     "無法移動 {path}：{error}\n\n這個環境可能正被其他程式使用（例如終端機、VS Code、Jupyter），請關閉後再試。":
         "Could not move {path}: {error}\n\nThe environment may be in use by another program (e.g. a terminal, VS Code, Jupyter). Close it and try again.",
     "📄 已備份套件清單：{path}": "📄 Package list backed up: {path}",
+    "（無法還原時才會保留，請用它手動裝回套件）": "(It is kept only if the restore fails; use it to reinstall the packages manually.)",
     "用 uv 裝回套件": "Reinstall packages with uv",
     "✔ 重建完成": "✔ Rebuild complete",
     "⚠ 以下舊檔案無法刪除，可稍後手動刪除：\n{paths}":
@@ -1120,6 +1121,7 @@ class ManagePage(TranslatablePage):
         self.outdated_checked = False
         self.pkg_checks = {}     # 正規化名稱 -> QCheckBox
         self.rebuild_moves = []  # 重建時改名保留的 (原路徑, 備份路徑)
+        self.rebuild_backup = None  # 重建時寫下的套件清單
         self._build_ui()
         saved = self.settings.get("manage_python")
         if saved and os.path.isfile(saved):
@@ -1647,7 +1649,7 @@ class ManagePage(TranslatablePage):
         if QMessageBox.question(self, tr("用 uv 重建"), msg) != QMessageBox.Yes:
             return
 
-        # 備份套件清單（留在環境資料夾，之後也可以手動裝回）
+        # 備份套件清單（重建成功或還原成功就刪掉，無法還原時保留以便手動裝回）
         stamp = datetime.now().strftime("%Y%m%d-%H%M%S")
         backup = env / f"requirements-before-rebuild-{stamp}.txt"
         try:
@@ -1655,6 +1657,7 @@ class ManagePage(TranslatablePage):
         except OSError as e:
             self.append(tr("✖ 無法寫入備份：{error}", error=e))
             return
+        self.rebuild_backup = backup
 
         # 把 venv 自己的資料夾改名保留；有檔案被其他程式占用時改名會失敗，全部改回並中止
         self.rebuild_moves = []
@@ -1665,6 +1668,7 @@ class ManagePage(TranslatablePage):
                 self.rebuild_moves.append((part, old))
             except OSError as e:
                 self.restore_rebuild()
+                self.remove_rebuild_backup()
                 QMessageBox.warning(self, tr("用 uv 重建"), tr(
                     "無法移動 {path}：{error}\n\n這個環境可能正被其他程式使用（例如終端機、VS Code、Jupyter），請關閉後再試。",
                     path=part, error=e))
@@ -1689,17 +1693,31 @@ class ManagePage(TranslatablePage):
                 except OSError:
                     failed.append(str(old))
             self.rebuild_moves = []
+            self.remove_rebuild_backup()
             self.append("\n" + tr("✔ 重建完成"))
             if failed:
                 self.append(tr("⚠ 以下舊檔案無法刪除，可稍後手動刪除：\n{paths}", paths="\n".join(failed)))
         else:
             self.append("\n" + tr("↩ 重建失敗，正在還原原本的環境…"))
             if self.restore_rebuild():
+                self.remove_rebuild_backup()
                 self.append(tr("✔ 已還原，環境維持原狀。"))
             else:
                 self.append(tr("✖ 無法完全還原，原本的檔案保留在環境資料夾內名稱結尾為 {suffix} 的資料夾。",
                                suffix=REBUILD_SUFFIX))
+                if self.rebuild_backup:
+                    self.append(tr("📄 已備份套件清單：{path}", path=self.rebuild_backup)
+                                + " " + tr("（無法還原時才會保留，請用它手動裝回套件）"))
         self.set_python(self.python())
+
+    def remove_rebuild_backup(self):
+        """刪掉重建前寫下的套件清單；刪不掉就留著，不影響結果。"""
+        if self.rebuild_backup:
+            try:
+                self.rebuild_backup.unlink(missing_ok=True)
+            except OSError:
+                pass
+            self.rebuild_backup = None
 
     def restore_rebuild(self) -> bool:
         """刪掉新建的部分，把改名保留的資料夾改回原名。"""
