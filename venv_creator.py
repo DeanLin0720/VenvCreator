@@ -47,7 +47,7 @@ from PySide6.QtWidgets import (
 IS_WIN = sys.platform.startswith("win")
 NO_WINDOW = subprocess.CREATE_NO_WINDOW if IS_WIN else 0
 APP_NAME = "VenvCreator"
-APP_VERSION = "1.1.2"
+APP_VERSION = "1.2.0"
 APP_AUTHOR = "DeanLin"
 
 
@@ -309,6 +309,40 @@ EN = {
     "venv 說明文件": "venv Documentation",
     "pip 說明文件": "pip Documentation",
     "Python 下載": "Download Python",
+    # 快取分頁
+    "快取": "Cache",
+    "pip 快取": "pip Cache",
+    "uv 快取": "uv Cache",
+    "清除 pip 快取…": "Clear pip Cache…",
+    "清除未使用的項目": "Remove Unused",
+    "uv cache prune：只刪除不再需要的舊項目，常用的套件會保留":
+        "uv cache prune: removes only stale entries that are no longer needed; packages in use are kept",
+    "全部清除…": "Clear All…",
+    "uv cache clean：刪除整個 uv 快取": "uv cache clean: deletes the entire uv cache",
+    "清除快取不會影響已建立的環境（套件已經裝在環境裡），只是之後安裝套件時需要重新下載。":
+        "Clearing a cache does not affect existing environments (their packages are already installed); packages will just be downloaded again the next time you install them.",
+    "找不到可以執行 pip 的 Python。": "No Python found to run pip with.",
+    "讀取中…": "Loading…",
+    "無法讀取 pip 快取：{error}": "Could not read the pip cache: {error}",
+    "位置：{path}": "Location: {path}",
+    "下載快取：{size}（{n} 個檔案）": "Download cache: {size} ({n} files)",
+    "本機建置的 wheel：{size}（{n} 個）": "Locally built wheels: {size} ({n})",
+    "找不到 uv，可到「設定」分頁重新偵測或手動指定。": "uv was not found. Re-detect it or locate it in the Settings tab.",
+    "無法讀取 uv 快取：{error}": "Could not read the uv cache: {error}",
+    "大小：{size}": "Size: {size}",
+    "大小：計算中…": "Size: calculating…",
+    "✖ 無法執行：{error}": "✖ Could not run: {error}",
+    "結束代碼 {code}": "exit code {code}",
+    "清除 pip 快取": "Clear pip Cache",
+    "清除 pip 快取？\n\n位置：{path}\n\n已建立的環境不受影響，之後安裝套件時會重新下載。":
+        "Clear the pip cache?\n\nLocation: {path}\n\nExisting environments are not affected; packages will be downloaded again when you next install them.",
+    "✔ 已清除": "✔ Cleared",
+    "✖ 清除失敗": "✖ Clearing failed",
+    "（這個 uv 版本不支援 uv cache size，改為直接計算資料夾大小）":
+        "(This uv version does not support uv cache size; measuring the folder instead.)",
+    "清除 uv 快取": "Clear uv Cache",
+    "清除整個 uv 快取？\n\n位置：{path}\n\n已建立的環境不受影響（從快取 hardlink 的檔案仍保留在環境裡），之後安裝套件時會重新下載。\n若有其他 uv 正在使用快取，清除可能會失敗，請關閉後再試。":
+        "Clear the entire uv cache?\n\nLocation: {path}\n\nExisting environments are not affected (files hardlinked from the cache stay in them); packages will be downloaded again when you next install them.\nIf another uv process is using the cache, clearing may fail; close it and try again.",
 }
 
 _language = "zh"
@@ -1922,6 +1956,326 @@ class SettingsPage(TranslatablePage):
         save_settings(self.settings)
 
 
+# ---------------------------------------------------------------- 快取
+def human_size(n: int) -> str:
+    size = float(n)
+    for unit in ("B", "KiB", "MiB", "GiB"):
+        if size < 1024 or unit == "GiB":
+            return f"{size:.0f} {unit}" if unit == "B" else f"{size:.1f} {unit}"
+        size /= 1024
+
+
+def dir_size(path: str) -> int:
+    """資料夾大小（hardlink 的同一個檔案只算一次）；uv 太舊、沒有 uv cache size 時用。"""
+    total, seen = 0, set()
+    for root, _dirs, files in os.walk(path):
+        for name in files:
+            try:
+                st = os.stat(os.path.join(root, name), follow_symlinks=False)
+            except OSError:
+                continue
+            if st.st_nlink > 1:
+                key = (st.st_dev, st.st_ino)
+                if key in seen:
+                    continue
+                seen.add(key)
+            total += st.st_size
+    return total
+
+
+class SizeWorker(QThread):
+    done = Signal(object)   # 位元組數，失敗為 None
+
+    def __init__(self, path):
+        super().__init__()
+        self.path = path
+
+    def run(self):
+        try:
+            self.done.emit(dir_size(self.path) if os.path.isdir(self.path) else 0)
+        except Exception:
+            self.done.emit(None)
+
+
+def decode_output(data: bytes) -> str:
+    text = data.decode("utf-8", errors="replace")
+    if IS_WIN and "\ufffd" in text:
+        text = data.decode("cp950", errors="replace")
+    return text
+
+
+def parse_pip_cache_info(out: str) -> dict:
+    """解析 pip cache info 的「名稱: 值」輸出（路徑裡的 c:\\ 不會被誤切，因為用「: 」分隔）。"""
+    info = {}
+    for line in out.splitlines():
+        key, sep, value = line.partition(": ")
+        if sep:
+            info[key.strip()] = value.strip()
+    loc = (info.get("Package index page cache location (pip v23.3+)")
+           or info.get("Package index page cache location") or info.get("Locally built wheels location") or "")
+    return {
+        "dir": str(Path(loc).parent) if loc else "?",
+        "http_size": info.get("Package index page cache size", "?"),
+        "http_files": info.get("Number of HTTP files", "?"),
+        "wheel_size": info.get("Locally built wheels size", "?"),
+        "wheel_count": info.get("Number of locally built wheels", "?"),
+    }
+
+
+class CachePage(TranslatablePage):
+    """分頁：pip 與 uv 快取的位置、大小，以及清除"""
+    UV_SIZE_WARNING = "`uv cache size` is experimental"
+
+    def __init__(self, settings: dict, python_getter):
+        super().__init__()
+        self.settings = settings
+        self.python_getter = python_getter   # 用來執行 pip 的 Python（pip 快取是每個使用者共用一份）
+        self.procs = {}                      # "pip" / "uv" -> 執行中的 QProcess
+        self.size_worker = None
+        self.loaded_key = None
+        self.pip_state = {"status": "idle"}
+        self.uv_state = {"status": "idle"}
+        self._build_ui()
+
+    def _build_ui(self):
+        root = QVBoxLayout(self)
+
+        # pip
+        g_pip = self.make(QGroupBox, "pip 快取")
+        l_pip = QVBoxLayout(g_pip)
+        self.lbl_pip = self._info_label()
+        hb = QHBoxLayout()
+        self.btn_pip_refresh = self.make(QPushButton, "重新整理")
+        self.btn_pip_refresh.clicked.connect(self.refresh_pip)
+        self.btn_pip_purge = self.make(QPushButton, "清除 pip 快取…")
+        self.btn_pip_purge.clicked.connect(self.purge_pip)
+        hb.addStretch(1)
+        hb.addWidget(self.btn_pip_refresh)
+        hb.addWidget(self.btn_pip_purge)
+        l_pip.addWidget(self.lbl_pip)
+        l_pip.addLayout(hb)
+        root.addWidget(g_pip)
+
+        # uv
+        g_uv = self.make(QGroupBox, "uv 快取")
+        l_uv = QVBoxLayout(g_uv)
+        self.lbl_uv = self._info_label()
+        hb = QHBoxLayout()
+        self.btn_uv_refresh = self.make(QPushButton, "重新整理")
+        self.btn_uv_refresh.clicked.connect(self.refresh_uv)
+        self.btn_uv_prune = self.make(QPushButton, "清除未使用的項目")
+        self.bind(self.btn_uv_prune.setToolTip, "uv cache prune：只刪除不再需要的舊項目，常用的套件會保留")
+        self.btn_uv_prune.clicked.connect(lambda: self.clean_uv(prune=True))
+        self.btn_uv_clean = self.make(QPushButton, "全部清除…")
+        self.bind(self.btn_uv_clean.setToolTip, "uv cache clean：刪除整個 uv 快取")
+        self.btn_uv_clean.clicked.connect(lambda: self.clean_uv(prune=False))
+        hb.addStretch(1)
+        hb.addWidget(self.btn_uv_refresh)
+        hb.addWidget(self.btn_uv_prune)
+        hb.addWidget(self.btn_uv_clean)
+        l_uv.addWidget(self.lbl_uv)
+        l_uv.addLayout(hb)
+        root.addWidget(g_uv)
+
+        note = self.make(QLabel, "清除快取不會影響已建立的環境（套件已經裝在環境裡），只是之後安裝套件時需要重新下載。")
+        note.setWordWrap(True)
+        note.setObjectName("aboutMuted")
+        root.addWidget(note)
+
+        self.log = LogView()
+        root.addWidget(self.log, 1)
+
+        self.live("pip_info", self.lbl_pip.setText, self.render_pip)
+        self.live("uv_info", self.lbl_uv.setText, self.render_uv)
+        self.update_buttons()
+
+    def _info_label(self):
+        lbl = QLabel()
+        lbl.setTextFormat(Qt.PlainText)
+        lbl.setWordWrap(True)
+        lbl.setTextInteractionFlags(Qt.TextSelectableByMouse)
+        return lbl
+
+    # 狀態 ------------------------------------------------------------
+    def showEvent(self, e):
+        super().showEvent(e)
+        key = (self.python_getter(), UvInfo.path, self.settings.get("uv_cache_dir", ""))
+        if key != self.loaded_key:      # 第一次開啟，或 Python / uv / 快取位置變了才重新讀取
+            self.loaded_key = key
+            self.refresh_pip()
+            self.refresh_uv()
+
+    def update_view(self):
+        self.live("pip_info", self.lbl_pip.setText, self.render_pip)
+        self.live("uv_info", self.lbl_uv.setText, self.render_uv)
+        self.update_buttons()
+
+    def update_buttons(self):
+        pip_busy = "pip" in self.procs
+        uv_busy = "uv" in self.procs or self.size_worker is not None
+        has_py = bool(self.python_getter())
+        self.btn_pip_refresh.setEnabled(not pip_busy)
+        self.btn_pip_purge.setEnabled(not pip_busy and has_py and self.pip_state["status"] == "ok")
+        self.btn_uv_refresh.setEnabled(not uv_busy and bool(UvInfo.path))
+        for b in (self.btn_uv_prune, self.btn_uv_clean):
+            b.setEnabled(not uv_busy and bool(UvInfo.path) and self.uv_state["status"] == "ok")
+
+    def render_pip(self):
+        st = self.pip_state
+        if st["status"] == "nopython":
+            return tr("找不到可以執行 pip 的 Python。")
+        if st["status"] == "loading":
+            return tr("讀取中…")
+        if st["status"] == "error":
+            return tr("無法讀取 pip 快取：{error}", error=st["error"])
+        if st["status"] != "ok":
+            return ""
+        i = st["info"]
+        return "\n".join((tr("位置：{path}", path=i["dir"]),
+                          tr("下載快取：{size}（{n} 個檔案）", size=i["http_size"], n=i["http_files"]),
+                          tr("本機建置的 wheel：{size}（{n} 個）", size=i["wheel_size"], n=i["wheel_count"])))
+
+    def render_uv(self):
+        st = self.uv_state
+        if not UvInfo.path:
+            return tr("找不到 uv，可到「設定」分頁重新偵測或手動指定。")
+        if st["status"] == "loading":
+            return tr("讀取中…")
+        if st["status"] == "error":
+            return tr("無法讀取 uv 快取：{error}", error=st["error"])
+        if st["status"] != "ok":
+            return ""
+        lines = [tr("位置：{path}", path=st["dir"])]
+        lines.append(tr("大小：{size}", size=st["size"]) if st.get("size") else tr("大小：計算中…"))
+        return "\n".join(lines)
+
+    # 執行指令 ------------------------------------------------------------
+    def pip_env(self):
+        env = dict(os.environ)
+        env.update(NO_COLOR="1", PYTHONIOENCODING="utf-8")
+        return env
+
+    def uv_env(self):
+        env = dict(os.environ)
+        env["NO_COLOR"] = "1"
+        cache = self.settings.get("uv_cache_dir", "").strip()
+        if cache:                         # 和建立、安裝時用同一個快取
+            env["UV_CACHE_DIR"] = cache
+        return env
+
+    def run(self, key, prog, args, env, done):
+        """非同步執行指令；結束後呼叫 done(code, stdout, stderr)。"""
+        proc = QProcess(self)
+        apply_env(proc, env)
+        self.procs[key] = proc
+        finished = []
+
+        def finish(code):
+            if finished:
+                return
+            finished.append(1)
+            out = decode_output(bytes(proc.readAllStandardOutput()))
+            err = decode_output(bytes(proc.readAllStandardError()))
+            shown = "\n".join(ln for ln in (out + err).splitlines() if self.UV_SIZE_WARNING not in ln).strip()
+            if shown:
+                self.log.append_line(shown)
+            if code == -1:                       # 程式啟動失敗（例如 uv 被移除），用 Qt 的錯誤訊息
+                err = proc.errorString()
+                self.log.append_line(tr("✖ 無法執行：{error}", error=err))
+            self.procs.pop(key, None)
+            proc.deleteLater()
+            done(code, out, err)
+            self.update_buttons()
+
+        proc.finished.connect(lambda code, _status: finish(code))
+        proc.errorOccurred.connect(lambda e: e == QProcess.FailedToStart and finish(-1))
+        self.log.append_line(f"$ {prog} {' '.join(args)}")
+        self.update_buttons()
+        proc.start(prog, args)
+
+    @staticmethod
+    def first_error(out, err, code):
+        lines = [ln.strip() for ln in (err or out).splitlines() if ln.strip()]
+        lines = [ln for ln in lines if CachePage.UV_SIZE_WARNING not in ln]
+        return lines[-1] if lines else tr("結束代碼 {code}", code=code)
+
+    # pip ------------------------------------------------------------
+    def refresh_pip(self):
+        py = self.python_getter()
+        if not py:
+            self.pip_state = {"status": "nopython"}
+            self.update_view()
+            return
+        self.pip_state = {"status": "loading"}
+        self.update_view()
+        self.run("pip", py, ["-m", "pip", "cache", "info", "--disable-pip-version-check"],
+                 self.pip_env(), self.on_pip_info)
+
+    def on_pip_info(self, code, out, err):
+        if code == 0:
+            self.pip_state = {"status": "ok", "info": parse_pip_cache_info(out)}
+        else:
+            self.pip_state = {"status": "error", "error": self.first_error(out, err, code)}
+        self.update_view()
+
+    def purge_pip(self):
+        path = self.pip_state.get("info", {}).get("dir", "?")
+        if QMessageBox.question(self, tr("清除 pip 快取"), tr(
+                "清除 pip 快取？\n\n位置：{path}\n\n已建立的環境不受影響，之後安裝套件時會重新下載。", path=path)) != QMessageBox.Yes:
+            return
+        self.run("pip", self.python_getter(), ["-m", "pip", "cache", "purge", "--disable-pip-version-check"],
+                 self.pip_env(), lambda code, out, err: (
+                     self.log.append_line(tr("✔ 已清除") if code == 0 else tr("✖ 清除失敗")), self.refresh_pip()))
+
+    # uv ------------------------------------------------------------
+    def refresh_uv(self):
+        if not UvInfo.path:
+            self.uv_state = {"status": "nouv"}
+            self.update_view()
+            return
+        self.uv_state = {"status": "loading"}
+        self.update_view()
+        self.run("uv", UvInfo.path, ["cache", "dir"], self.uv_env(), self.on_uv_dir)
+
+    def on_uv_dir(self, code, out, err):
+        if code != 0:
+            self.uv_state = {"status": "error", "error": self.first_error(out, err, code)}
+            self.update_view()
+            return
+        self.uv_state = {"status": "ok", "dir": out.strip(), "size": None}
+        self.update_view()
+        self.run("uv", UvInfo.path, ["cache", "size", "-H"], self.uv_env(), self.on_uv_size)
+
+    def on_uv_size(self, code, out, err):
+        size = out.strip()
+        if code == 0 and size:
+            self.uv_state["size"] = re.sub(r"(\d)([A-Za-z])", r"\1 \2", size)   # 3.4MiB → 3.4 MiB
+            self.update_view()
+            return
+        # 舊版 uv 沒有 cache size：自己計算資料夾大小
+        self.log.append_line(tr("（這個 uv 版本不支援 uv cache size，改為直接計算資料夾大小）"))
+        self.size_worker = SizeWorker(self.uv_state["dir"])
+        self.size_worker.done.connect(self.on_dir_size)
+        self.update_buttons()
+        self.size_worker.start()
+
+    def on_dir_size(self, n):
+        self.size_worker.wait()
+        self.size_worker = None
+        self.uv_state["size"] = human_size(n) if n is not None else "?"
+        self.update_view()
+
+    def clean_uv(self, prune: bool):
+        path = self.uv_state.get("dir", "?")
+        if not prune and QMessageBox.question(self, tr("清除 uv 快取"), tr(
+                "清除整個 uv 快取？\n\n位置：{path}\n\n已建立的環境不受影響（從快取 hardlink 的檔案仍保留在環境裡），之後安裝套件時會重新下載。\n若有其他 uv 正在使用快取，清除可能會失敗，請關閉後再試。",
+                path=path)) != QMessageBox.Yes:
+            return
+        args = ["cache", "prune"] if prune else ["cache", "clean"]
+        self.run("uv", UvInfo.path, args, self.uv_env(), lambda code, out, err: (
+            self.log.append_line(tr("✔ 已清除") if code == 0 else tr("✖ 清除失敗")), self.refresh_uv()))
+
+
 # ---------------------------------------------------------------- 關於
 class AboutPage(TranslatablePage):
     """分頁三：程式資訊"""
@@ -2031,6 +2385,8 @@ class MainWindow(QWidget):
         self.manage_page = ManagePage(self.settings)
         self.tabs.addTab(self.create_page, "")
         self.tabs.addTab(self.manage_page, "")
+        self.cache_page = CachePage(self.settings, self.pip_python)
+        self.tabs.addTab(self.cache_page, "")
         self.tabs.addTab(self.settings_page, "")
         self.about_page = AboutPage()
         self.tabs.addTab(self.about_page, "")
@@ -2073,12 +2429,19 @@ class MainWindow(QWidget):
         self.setWindowTitle(tr("Python 虛擬環境建立工具"))
         self.tabs.setTabText(0, tr("建立環境"))
         self.tabs.setTabText(1, tr("管理環境"))
-        self.tabs.setTabText(2, tr("設定"))
-        self.tabs.setTabText(3, tr("關於"))
+        self.tabs.setTabText(2, tr("快取"))
+        self.tabs.setTabText(3, tr("設定"))
+        self.tabs.setTabText(4, tr("關於"))
         self.create_page.retranslate()
         self.manage_page.retranslate()
+        self.cache_page.retranslate()
         self.settings_page.retranslate()
         self.about_page.retranslate()
+
+    def pip_python(self) -> str:
+        """執行 pip cache 用的 Python：建立分頁選的版本 → 管理中的環境 → 自己（打包成 exe 時沒有）。"""
+        return (self.create_page.cmb_py.currentData() or self.manage_page.python()
+                or ("" if getattr(sys, "frozen", False) else sys.executable))
 
     def on_env_created(self, py):
         self.manage_page.set_python(py)
