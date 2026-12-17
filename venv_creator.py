@@ -32,9 +32,11 @@ from datetime import datetime
 from pathlib import Path
 
 import json
+import zipfile
+from pathlib import PurePosixPath
 
 from PySide6 import __version__ as PYSIDE_VERSION
-from PySide6.QtCore import Qt, QThread, Signal, QProcess, QProcessEnvironment, QPoint
+from PySide6.QtCore import Qt, QThread, Signal, QProcess, QProcessEnvironment, QPoint, QEvent, QTimer
 from PySide6.QtGui import QPalette, QColor, QIcon, QPixmap, QPainter, QPen, QTextCursor
 from PySide6.QtWidgets import (
     QApplication, QWidget, QVBoxLayout, QHBoxLayout, QGridLayout, QLabel,
@@ -47,7 +49,7 @@ from PySide6.QtWidgets import (
 IS_WIN = sys.platform.startswith("win")
 NO_WINDOW = subprocess.CREATE_NO_WINDOW if IS_WIN else 0
 APP_NAME = "VenvCreator"
-APP_VERSION = "1.2.0"
+APP_VERSION = "1.3.0"
 APP_AUTHOR = "DeanLin"
 
 
@@ -332,7 +334,6 @@ EN = {
     "大小：{size}": "Size: {size}",
     "大小：計算中…": "Size: calculating…",
     "✖ 無法執行：{error}": "✖ Could not run: {error}",
-    "結束代碼 {code}": "exit code {code}",
     "清除 pip 快取": "Clear pip Cache",
     "清除 pip 快取？\n\n位置：{path}\n\n已建立的環境不受影響，之後安裝套件時會重新下載。":
         "Clear the pip cache?\n\nLocation: {path}\n\nExisting environments are not affected; packages will be downloaded again when you next install them.",
@@ -343,6 +344,45 @@ EN = {
     "清除 uv 快取": "Clear uv Cache",
     "清除整個 uv 快取？\n\n位置：{path}\n\n已建立的環境不受影響（從快取 hardlink 的檔案仍保留在環境裡），之後安裝套件時會重新下載。\n若有其他 uv 正在使用快取，清除可能會失敗，請關閉後再試。":
         "Clear the entire uv cache?\n\nLocation: {path}\n\nExisting environments are not affected (files hardlinked from the cache stay in them); packages will be downloaded again when you next install them.\nIf another uv process is using the cache, clearing may fail; close it and try again.",
+    # 匯出 / 匯入環境
+    "裡面沒有 requirements.txt": "it does not contain requirements.txt",
+    "匯出環境…": "Export Environment…",
+    "把套件清單（requirements.txt）與 Code 資料夾打包成單一個 .zip 檔，可在「建立環境」分頁匯入":
+        "Packs the package list (requirements.txt) and the Code folder into a single .zip file that can be imported in the Create Environment tab",
+    "匯出環境": "Export Environment",
+    "這不是虛擬環境（找不到 {path}），無法匯出環境。\n只需要套件清單的話，請用「匯出 requirements.txt」。":
+        "This is not a virtual environment ({path} not found), so it cannot be exported.\nIf you only need the package list, use \"Export requirements.txt\".",
+    "環境檔 (*.zip)": "Environment file (*.zip)",
+    "📦 正在匯出環境：{path}": "📦 Exporting environment: {path}",
+    "✔ 已匯出環境：{path}": "✔ Environment exported: {path}",
+    "Code 資料夾 {n} 個檔案": "Code folder with {n} file(s)",
+    "沒有 Code 資料夾": "no Code folder",
+    "套件 {p} 個，{code}": "{p} package(s), {code}",
+    "⚠ 以下本機套件無法匯出，已在 requirements.txt 中改為註解：\n{pkgs}":
+        "⚠ These local packages cannot be exported and were commented out in requirements.txt:\n{pkgs}",
+    "匯入環境檔：": "Import environment file:",
+    "從「管理環境 → 匯出環境…」產生的 .zip 還原套件與 Code 資料夾":
+        "Restore the packages and Code folder from a .zip made with Manage Environments → Export Environment…",
+    "選擇環境檔": "Choose Environment File",
+    "環境檔 (*.zip);;所有檔案 (*)": "Environment file (*.zip);;All files (*)",
+    "不是有效的環境檔：{error}": "Not a valid environment file: {error}",
+    "會安裝 {p} 個套件，還原 {code}": "Will install {p} package(s) and restore the {code}",
+    "（原環境為 Python {v}）": " (originally Python {v})",
+    "環境檔無效": "Invalid Environment File",
+    "還原環境檔": "Restore environment file",
+    "安裝環境檔的套件": "Install packages from the environment file",
+    "📦 匯入環境檔：{path}": "📦 Importing environment file: {path}",
+    "⚠ 環境檔原本是 Python {want}，目前選的是 {cur}，部分套件可能裝不起來。":
+        "⚠ The environment file was made with Python {want}, but Python {cur} is selected; some packages may fail to install.",
+    "✖ 失敗：{error}": "✖ Failed: {error}",
+    "📄 套件清單：{path}": "📄 Package list: {path}",
+    "📁 已還原 Code 資料夾（{n} 個檔案）：{path}": "📁 Code folder restored ({n} file(s)): {path}",
+    "已打包 {pct}%（{n} / {total} 個檔案）": "Packed {pct}% ({n} / {total} files)",
+    # 常用套件的版本
+    "已安裝 {name} {ver}，可更新到 {new}": "{name} {ver} installed; {new} is available",
+    "（已是最新版）": " (up to date)",
+    "最新 {v}": "latest {v}",
+    "PyPI 最新版本：{v}": "Latest on PyPI: {v}",
 }
 
 _language = "zh"
@@ -828,6 +868,26 @@ class CreatePage(TranslatablePage):
         l3.addWidget(self.chk_req, 1, 0)
         l3.addWidget(self.ed_req, 1, 1)
         l3.addWidget(btn_req, 1, 2)
+        # 匯入「管理環境」分頁匯出的環境檔（套件 + Code 資料夾）
+        self.pack_info = None
+        self.chk_pack = self.make(QCheckBox, "匯入環境檔：")
+        self.bind(self.chk_pack.setToolTip, "從「管理環境 → 匯出環境…」產生的 .zip 還原套件與 Code 資料夾")
+        self.ed_pack = QLineEdit()
+        self.ed_pack.setEnabled(False)
+        self.ed_pack.editingFinished.connect(lambda: self.load_pack(self.ed_pack.text()))
+        self.btn_pack = self.make(QPushButton, "瀏覽…")
+        self.btn_pack.setEnabled(False)
+        self.btn_pack.clicked.connect(self.pick_pack)
+        self.lbl_pack = QLabel()
+        self.lbl_pack.setObjectName("aboutMuted")
+        self.lbl_pack.setWordWrap(True)
+        self.lbl_pack.setVisible(False)
+        self.chk_pack.toggled.connect(self.on_pack_toggled)
+        self.btn_req = btn_req
+        l3.addWidget(self.chk_pack, 2, 0)
+        l3.addWidget(self.ed_pack, 2, 1)
+        l3.addWidget(self.btn_pack, 2, 2)
+        l3.addWidget(self.lbl_pack, 3, 1, 1, 2)
         root.addWidget(g3)
 
         # 按鈕列
@@ -920,6 +980,86 @@ class CreatePage(TranslatablePage):
         if f:
             self.ed_req.setText(f)
 
+    # 匯入環境檔 ------------------------------------------------------------
+    def on_pack_toggled(self, on):
+        self.ed_pack.setEnabled(on)
+        self.btn_pack.setEnabled(on)
+        # 匯入環境檔時改用檔案裡的套件清單，requirements.txt 選項暫停使用
+        self.chk_req.setEnabled(not on)
+        req_on = self.chk_req.isChecked() and not on
+        self.ed_req.setEnabled(req_on)
+        self.btn_req.setEnabled(req_on)
+        self.update_pack_label()
+        if on and not self.ed_pack.text().strip():
+            self.pick_pack()
+
+    def pick_pack(self):
+        f, _ = QFileDialog.getOpenFileName(self, tr("選擇環境檔"), self.ed_dir.text(),
+                                           tr("環境檔 (*.zip);;所有檔案 (*)"))
+        if f:
+            self.ed_pack.setText(os.path.normpath(f))
+            self.load_pack(f)
+
+    def load_pack(self, path):
+        """讀取環境檔：帶入環境名稱、選擇相同版本的 Python，並顯示內容摘要。"""
+        path = path.strip().strip('"')
+        if not path:
+            self.pack_info = None
+            self.update_pack_label()
+            return
+        try:
+            info = read_env_pack(path)
+        except ValueError as e:
+            self.pack_info = {"error": str(e)}
+            self.update_pack_label()
+            return
+        self.pack_info = info
+        m = info["manifest"]
+        name = str(m.get("name", "")).strip()
+        if name and not re.search(r'[<>:"/\\|?*]', name):
+            self.ed_name.setText(name)
+        self.select_python_version(str(m.get("python", "")))
+        self.update_pack_label()
+
+    def select_python_version(self, version):
+        """選擇和環境檔相同 主.次 版本的 Python（例如 3.14），找不到時維持目前的選擇。"""
+        want = ".".join(version.split(".")[:2])
+        if not want:
+            return
+        for i in range(self.cmb_py.count()):
+            found = re.search(r"Python (\d+\.\d+)", self.cmb_py.itemText(i))
+            if self.cmb_py.itemData(i) and found and found.group(1) == want:
+                self.cmb_py.setCurrentIndex(i)
+                return
+
+    def pack_python_mismatch(self):
+        """環境檔的 Python 主.次 版本和目前選的不同時，回傳 (環境檔版本, 目前版本)。"""
+        if not self.pack_info or "error" in self.pack_info:
+            return None
+        want = ".".join(str(self.pack_info["manifest"].get("python", "")).split(".")[:2])
+        found = re.search(r"Python (\d+\.\d+)", self.cmb_py.currentText())
+        if want and found and found.group(1) != want:
+            return want, found.group(1)
+        return None
+
+    def update_pack_label(self):
+        self.live("pack", self.lbl_pack.setText, self.render_pack)
+        self.lbl_pack.setVisible(self.chk_pack.isChecked() and self.pack_info is not None)
+
+    def render_pack(self):
+        info = self.pack_info
+        if not info:
+            return ""
+        if "error" in info:
+            return "⚠ " + tr("不是有效的環境檔：{error}", error=info["error"])
+        code = (tr("Code 資料夾 {n} 個檔案", n=info["code_files"]) if info["has_code"]
+                else tr("沒有 Code 資料夾"))
+        text = tr("會安裝 {p} 個套件，還原 {code}", p=info["packages"], code=code)
+        py = info["manifest"].get("python")
+        if py:
+            text += tr("（原環境為 Python {v}）", v=py)
+        return text
+
     def target_path(self) -> Path:
         return Path(self.ed_dir.text().strip()) / self.ed_name.text().strip()
 
@@ -979,8 +1119,17 @@ class CreatePage(TranslatablePage):
             clear = True
         else:
             clear = False
+        use_pack = self.chk_pack.isChecked()
+        pack = self.ed_pack.text().strip().strip('"')
+        if use_pack:
+            try:
+                pack_info = read_env_pack(pack)
+            except ValueError as e:
+                QMessageBox.warning(self, tr("環境檔無效"), tr("不是有效的環境檔：{error}", error=e))
+                return
         req = self.ed_req.text().strip()
-        if self.chk_req.isChecked() and not os.path.isfile(req):
+        use_req = self.chk_req.isChecked() and not use_pack
+        if use_req and not os.path.isfile(req):
             QMessageBox.warning(self, tr("requirements 無效"), tr("找不到指定的 requirements 檔。"))
             return
 
@@ -996,22 +1145,55 @@ class CreatePage(TranslatablePage):
         if self.chk_upgrade.isChecked():
             self.steps.append((tr("升級 pip"), *pkg_command(
                 self.settings, env_py, ["install", "--upgrade", "pip", "setuptools", "wheel"])))
-        if self.chk_req.isChecked():
+        if use_req:
             self.steps.append((tr("安裝 requirements"), *pkg_command(
                 self.settings, env_py, ["install", "-r", req])))
+        if use_pack:
+            # 先把 requirements.txt 與 Code 解到新環境資料夾（venv 建好之後，避免被 --clear 清掉），再安裝套件
+            self.steps.append((tr("還原環境檔"), lambda: self.restore_pack(pack, target)))
+            if pack_info["packages"]:
+                self.steps.append((tr("安裝環境檔的套件"), *pkg_command(
+                    self.settings, env_py, ["install", "-r", str(target / "requirements.txt")])))
 
         self.log.clear()
         note = installer_note(self.settings)
         if note:
             self.append(note)
+        if use_pack:
+            self.append(tr("📦 匯入環境檔：{path}", path=pack))
+            mismatch = self.pack_python_mismatch()
+            if mismatch:
+                self.append(tr("⚠ 環境檔原本是 Python {want}，目前選的是 {cur}，部分套件可能裝不起來。",
+                               want=mismatch[0], cur=mismatch[1]))
         self.set_busy(True)
         self.run_next_step()
+
+    def restore_pack(self, pack, target: Path):
+        n = extract_env_pack(pack, target)
+        msg = tr("📄 套件清單：{path}", path=target / "requirements.txt")
+        if (target / "Code").is_dir():
+            msg += "\n" + tr("📁 已還原 Code 資料夾（{n} 個檔案）：{path}", n=n, path=target / "Code")
+        return msg
 
     def run_next_step(self):
         if not self.steps:
             self.finish(True)
             return
-        title, prog, args = self.steps.pop(0)
+        step = self.steps.pop(0)
+        if callable(step[1]):                      # 在程式內執行的步驟（例如解開環境檔）
+            title, func = step
+            self.append(f"\n▶ {title}")
+            try:
+                msg = func()
+            except Exception as e:
+                self.append(tr("✖ 失敗：{error}", error=e))
+                self.finish(False)
+                return
+            if msg:
+                self.append(msg)
+            self.run_next_step()
+            return
+        title, prog, args = step
         self.append(f"\n▶ {title}\n$ {prog} {' '.join(args)}\n")   # 結尾換行：輸出從下一行開始
         self.proc = QProcess(self)
         self.proc.setProcessChannelMode(QProcess.MergedChannels)
@@ -1154,6 +1336,155 @@ def remove_path(p: Path):
         p.unlink()
 
 
+# 環境檔：一個 .zip，內含 venvcreator.json（說明）、requirements.txt 與 Code 資料夾
+PACK_MANIFEST = "venvcreator.json"
+PACK_SKIP_DIRS = {"__pycache__", ".git", ".mypy_cache", ".pytest_cache", ".ruff_cache", ".ipynb_checkpoints"}
+
+
+def code_files(code_dir: Path) -> list:
+    """Code 資料夾裡要匯出的檔案（略過快取與 .git）。"""
+    files = []
+    for root, dirs, names in os.walk(code_dir):
+        dirs[:] = sorted(d for d in dirs if d not in PACK_SKIP_DIRS)
+        files += [Path(root) / n for n in sorted(names) if not n.endswith((".pyc", ".pyo"))]
+    return files
+
+
+def write_env_pack(path: str, manifest: dict, requirements: str, code_dir, progress=None) -> int:
+    """寫出環境檔，回傳 Code 的檔案數。先寫成 .part 再改名，中途失敗不會留下壞檔。
+    progress(已完成, 總數) 會在檔案多時回報進度。"""
+    tmp = path + ".part"
+    n = 0
+    try:
+        with zipfile.ZipFile(tmp, "w", zipfile.ZIP_DEFLATED) as z:
+            z.writestr(PACK_MANIFEST, json.dumps(manifest, ensure_ascii=False, indent=2))
+            z.writestr("requirements.txt", requirements)
+            if code_dir is not None:
+                z.writestr("Code/", "")          # 空的 Code 資料夾也會還原
+                files = code_files(code_dir)
+                for f in files:
+                    z.write(f, "Code/" + f.relative_to(code_dir).as_posix())
+                    n += 1
+                    if progress:
+                        progress(n, len(files))
+        os.replace(tmp, path)
+    except BaseException:
+        Path(tmp).unlink(missing_ok=True)
+        raise
+    return n
+
+
+def pack_member_safe(name: str) -> bool:
+    """擋掉絕對路徑與 ..，避免解壓到環境資料夾以外。"""
+    parts = PurePosixPath(name).parts
+    return bool(parts) and not name.startswith(("/", "\\")) and ".." not in parts and ":" not in name
+
+
+def read_env_pack(path: str) -> dict:
+    """讀取環境檔的內容摘要；不是有效的環境檔時丟出 ValueError。"""
+    try:
+        with zipfile.ZipFile(path) as z:
+            names = z.namelist()
+            if "requirements.txt" not in names:
+                raise ValueError(tr("裡面沒有 requirements.txt"))
+            manifest = {}
+            if PACK_MANIFEST in names:
+                try:
+                    manifest = json.loads(z.read(PACK_MANIFEST).decode("utf-8"))
+                except (ValueError, UnicodeDecodeError):
+                    manifest = {}
+            req = z.read("requirements.txt").decode("utf-8", errors="replace")
+    except (OSError, zipfile.BadZipFile) as e:
+        raise ValueError(str(e)) from e
+    return {
+        "manifest": manifest if isinstance(manifest, dict) else {},
+        "packages": len([ln for ln in req.splitlines() if ln.strip() and not ln.lstrip().startswith("#")]),
+        "has_code": any(n == "Code/" or n.startswith("Code/") for n in names),
+        "code_files": len([n for n in names if n.startswith("Code/") and not n.endswith("/")]),
+    }
+
+
+def extract_env_pack(path: str, target: Path) -> int:
+    """把 requirements.txt 與 Code 資料夾解到環境資料夾，回傳 Code 的檔案數。"""
+    n = 0
+    with zipfile.ZipFile(path) as z:
+        for info in z.infolist():
+            name = info.filename
+            if name != "requirements.txt" and not name.startswith("Code/"):
+                continue
+            if not pack_member_safe(name):
+                continue
+            dest = target.joinpath(*PurePosixPath(name).parts)
+            if info.is_dir():
+                dest.mkdir(parents=True, exist_ok=True)
+                continue
+            dest.parent.mkdir(parents=True, exist_ok=True)
+            with z.open(info) as src, open(dest, "wb") as out:
+                shutil.copyfileobj(src, out)
+            n += name.startswith("Code/")
+    return n
+
+
+class ExportWorker(QThread):
+    done = Signal(object, object)   # (Code 檔案數, 錯誤訊息)
+    progress = Signal(int, int, int)  # (百分比, 已完成, 總數)，每 10% 送一次
+
+    def __init__(self, path, manifest, requirements, code_dir):
+        super().__init__()
+        self.args = (path, manifest, requirements, code_dir)
+        self.last_pct = 0
+
+    def report(self, n, total):
+        pct = n * 100 // total if total else 100
+        if pct // 10 > self.last_pct // 10 and pct < 100:
+            self.last_pct = pct
+            self.progress.emit(pct // 10 * 10, n, total)
+
+    def run(self):
+        try:
+            self.done.emit(write_env_pack(*self.args, progress=self.report), None)
+        except Exception as e:
+            self.done.emit(None, str(e))
+
+
+# PyPI 最新版本（常用套件清單用）
+PYPI_JSON = "https://pypi.org/pypi/{}/json"
+
+
+def fetch_latest_version(name: str) -> str:
+    import urllib.parse
+    import urllib.request
+    req = urllib.request.Request(PYPI_JSON.format(urllib.parse.quote(name)),
+                                 headers={"User-Agent": f"{APP_NAME}/{APP_VERSION}", "Accept": "application/json"})
+    with urllib.request.urlopen(req, timeout=8) as r:
+        return json.load(r)["info"]["version"]
+
+
+class LatestWorker(QThread):
+    """背景向 PyPI 查詢多個套件的最新版本；查不到（離線、名稱錯誤）的就略過。"""
+    done = Signal(object)   # {正規化名稱: 最新版本}
+
+    def __init__(self, names):
+        super().__init__()
+        self.names = names
+
+    def run(self):
+        from concurrent.futures import ThreadPoolExecutor
+
+        def one(name):
+            try:
+                return name, fetch_latest_version(name)
+            except Exception:
+                return name, None
+
+        result = {}
+        with ThreadPoolExecutor(max_workers=8) as ex:
+            for name, ver in ex.map(one, self.names):
+                if ver:
+                    result[norm_pkg(name)] = ver
+        self.done.emit(result)
+
+
 def resolve_python(path: str) -> str:
     """接受 python 執行檔或虛擬環境資料夾，回傳 python 執行檔路徑。"""
     p = Path(path.strip().strip('"'))
@@ -1175,6 +1506,13 @@ class ManagePage(TranslatablePage):
         self.outdated = {}       # 正規化名稱 -> 最新版本（檢查更新後才有）
         self.outdated_checked = False
         self.pkg_checks = {}     # 正規化名稱 -> QCheckBox
+        self.pkg_versions = {}   # 正規化名稱 -> 顯示版本的 QLabel
+        self.common_grid = None  # 常用套件清單的版面（一欄或兩欄）
+        self.common_groups = []
+        self.common_cols = None
+        self.latest = {}         # 正規化名稱 -> PyPI 最新版本（常用套件清單用）
+        self.latest_worker = None
+        self.latest_again = False
         self.rebuild_moves = []  # 重建時改名保留的 (原路徑, 備份路徑)
         self.rebuild_backup = None  # 重建時寫下的套件清單
         self._build_ui()
@@ -1204,8 +1542,13 @@ class ManagePage(TranslatablePage):
         l1.addWidget(self.ed_py, 0, 0)
         l1.addWidget(btn_browse, 0, 1)
         l1.addWidget(self.btn_reload, 0, 2)
+        self.btn_export = self.make(QPushButton, "匯出環境…")
+        self.bind(self.btn_export.setToolTip,
+                  "把套件清單（requirements.txt）與 Code 資料夾打包成單一個 .zip 檔，可在「建立環境」分頁匯入")
+        self.btn_export.clicked.connect(self.export_env)
         l1.addWidget(self.btn_rebuild, 0, 3)
-        l1.addWidget(self.lbl_info, 1, 0, 1, 4)
+        l1.addWidget(self.btn_export, 0, 4)
+        l1.addWidget(self.lbl_info, 1, 0, 1, 5)
         root.addWidget(g1)
 
         split = QSplitter(Qt.Horizontal)
@@ -1262,6 +1605,8 @@ class ManagePage(TranslatablePage):
         l3 = QVBoxLayout(g3)
         self.scroll = QScrollArea()
         self.scroll.setWidgetResizable(True)
+        self.scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarAlwaysOff)   # 太窄時改成一欄，不橫向捲動
+        self.scroll.viewport().installEventFilter(self)
         l3.addWidget(self.scroll, 1)
         hb3 = QHBoxLayout()
         self.ed_extra = QLineEdit()
@@ -1316,19 +1661,22 @@ class ManagePage(TranslatablePage):
         grid = QGridLayout(w)
         grid.setContentsMargins(4, 0, 4, 4)
         self.pkg_checks = {}
+        self.pkg_versions = {}
         self.category_labels = []
         groups = dict(COMMON_PACKAGES)
         custom = self.settings.get("custom_packages", [])
         if custom:
             groups["自訂（右鍵可移除）"] = custom
-        row = 0
+        self.common_grid = grid
+        self.common_groups = []          # [(分類標籤, [每個套件的格子])]，排版由 relayout_common 決定
+        self.common_cols = None
         for cat, pkgs in groups.items():
             lbl = QLabel(tr(cat))
             lbl.setObjectName("category")
             self.category_labels.append((lbl, cat))
-            grid.addWidget(lbl, row, 0, 1, 2)
-            row += 1
-            for i, pkg in enumerate(pkgs):
+            cells = []
+            self.common_groups.append((lbl, cells))
+            for pkg in pkgs:
                 cb = QCheckBox(pkg)
                 cb.setProperty("pkg", pkg)
                 if pkg in custom:
@@ -1339,27 +1687,117 @@ class ManagePage(TranslatablePage):
                 self.pkg_checks[key] = cb
                 if key in checked:
                     cb.setChecked(True)
-                grid.addWidget(cb, row + i // 2, i % 2)
-            row += (len(pkgs) + 1) // 2
-        grid.setRowStretch(row, 1)
+                # 套件名稱右邊用較淡的文字顯示版本
+                cell = QWidget()
+                hb = QHBoxLayout(cell)
+                hb.setContentsMargins(0, 0, 0, 0)
+                hb.setSpacing(6)
+                ver = QLabel()
+                ver.setTextFormat(Qt.RichText)
+                ver.setStyleSheet("color:#7a7f87;")
+                ver.setSizePolicy(QSizePolicy.Ignored, QSizePolicy.Preferred)   # 空間不夠時截斷，不撐出橫向卷軸
+                self.pkg_versions[key] = ver
+                hb.addWidget(cb)
+                hb.addWidget(ver, 1)
+                cells.append(cell)
         self.scroll.setWidget(w)
-        self.mark_installed()
+        self.mark_installed()            # 會依文字寬度排成一欄或兩欄
+        self.fetch_latest()
+
+    def common_cell_width(self) -> int:
+        """最寬的「套件名稱 + 版本」需要的寬度。"""
+        return max((cb.sizeHint().width() + 6 + self.pkg_versions[k].sizeHint().width()
+                    for k, cb in self.pkg_checks.items()), default=0)
+
+    def relayout_common(self, force=False):
+        """寬度放得下就排兩欄，否則改成一欄，版本文字才不會被截掉。"""
+        grid = self.common_grid
+        if grid is None:
+            return
+        spacing = max(grid.horizontalSpacing(), 6)
+        avail = self.scroll.viewport().width() - 8          # 扣掉格子左右邊距
+        cols = 2 if avail >= 2 * self.common_cell_width() + spacing else 1
+        if cols == self.common_cols and not force:
+            return
+        self.common_cols = cols
+        while grid.count():                                  # 只拿出版面，元件本身保留
+            grid.takeAt(0)
+        for r in range(grid.rowCount()):
+            grid.setRowStretch(r, 0)
+        row = 0
+        for lbl, cells in self.common_groups:
+            grid.addWidget(lbl, row, 0, 1, cols)
+            row += 1
+            for i, cell in enumerate(cells):
+                grid.addWidget(cell, row + i // cols, i % cols)
+            row += (len(cells) + cols - 1) // cols
+        grid.setRowStretch(row, 1)
+        grid.setColumnStretch(0, 1)
+        grid.setColumnStretch(1, 1 if cols == 2 else 0)
+
+    def eventFilter(self, obj, e):
+        if obj is self.scroll.viewport() and e.type() == QEvent.Resize:
+            QTimer.singleShot(0, self.relayout_common)       # 視窗或分隔線拉動時重新排版
+        return super().eventFilter(obj, e)
 
     def mark_installed(self):
         for key, cb in self.pkg_checks.items():
             pkg = cb.property("pkg")
+            lbl = self.pkg_versions.get(key)
+            latest = self.latest.get(key)
+            cb.setText(pkg)
             if key in self.installed:
                 name, ver = self.installed[key]
-                cb.setText(f"{pkg}  ({ver})")
                 cb.setChecked(True)          # 勾選格顯示綠色 ✓
                 cb.setEnabled(False)
-                cb.setToolTip(tr("已安裝 {name} {ver}", name=name, ver=ver))
+                # 「檢查更新」的結果優先（會依照環境的套件來源），其次用 PyPI 查到的最新版本
+                newer = self.outdated.get(key) or (
+                    latest if latest and version_key(latest) > version_key(ver) else None)
+                if newer:
+                    text = f'{ver} <span style="color:#e0a030;">→ {newer}</span>'
+                    tip = tr("已安裝 {name} {ver}，可更新到 {new}", name=name, ver=ver, new=newer)
+                else:
+                    text = ver
+                    tip = tr("已安裝 {name} {ver}", name=name, ver=ver)
+                    if latest:
+                        tip += tr("（已是最新版）")
             else:
                 if not cb.isEnabled():       # 原本是已安裝（例如剛被移除）
                     cb.setChecked(False)
-                cb.setText(pkg)
                 cb.setEnabled(True)
-                cb.setToolTip("")
+                text = tr("最新 {v}", v=latest) if latest else ""
+                tip = tr("PyPI 最新版本：{v}", v=latest) if latest else ""
+            cb.setToolTip(tip)
+            if lbl:
+                lbl.setText(text)
+                lbl.setToolTip(tip)
+        self.relayout_common()   # 版本文字變長（例如查到最新版）可能要改成一欄
+
+    # PyPI 最新版本 ------------------------------------------------------------
+    def fetch_latest(self):
+        """背景查詢清單中還不知道最新版本的套件（每次執行程式只查一次）。"""
+        if self.latest_worker is not None:
+            self.latest_again = True         # 查詢中又新增了自訂套件，查完再補查
+            return
+        names = [re.split(r"[<>=!~\[ ]", cb.property("pkg"))[0]
+                 for key, cb in self.pkg_checks.items() if key not in self.latest]
+        if not names:
+            return
+        self.latest_worker = LatestWorker(names)
+        self.latest_worker.done.connect(self.on_latest)
+        self.latest_worker.start()
+
+    def on_latest(self, result):
+        self.latest_worker.wait()
+        self.latest_worker = None
+        asked = set(self.pkg_checks)
+        self.latest.update(result)
+        for key in asked - set(self.latest):   # 查不到的記成空字串，不再重複查
+            self.latest.setdefault(key, "")
+        self.mark_installed()
+        if self.latest_again:
+            self.latest_again = False
+            self.fetch_latest()
 
     # 自訂常用 ------------------------------------------------------------
     def add_custom(self):
@@ -1546,6 +1984,7 @@ class ManagePage(TranslatablePage):
             n = len(self.outdated)
             self.append(tr("✔ 有 {n} 個套件可更新", n=n) if n else tr("✔ 所有套件都是最新版本"))
         self.populate_table()
+        self.mark_installed()   # 常用套件清單也顯示可更新的版本
         self.set_busy(False)
 
     def apply_filter(self):
@@ -1597,24 +2036,95 @@ class ManagePage(TranslatablePage):
                                               tr("文字檔 (*.txt)"))
         if not path:
             return
+        lines, err = self.freeze_lines()
+        if err:
+            self.append(tr("✖ 匯出失敗：{error}", error=err))
+            return
+        Path(path).write_text("\n".join(lines) + ("\n" if lines else ""), encoding="utf-8")
+        self.append(tr("✔ 已匯出 {n} 個套件到 {path}", n=len(lines), path=path))
+
+    def freeze_lines(self):
+        """目前環境的套件清單（freeze 格式），回傳 (清單, 錯誤訊息)。"""
         prog, args = pkg_command(self.settings, self.python(), ["freeze"])
         try:
             r = subprocess.run([prog, *args], capture_output=True, text=True, encoding="utf-8",
                                errors="replace", creationflags=NO_WINDOW,
                                env=process_env(self.settings, self.python()))
         except OSError as e:
-            self.append(tr("✖ 匯出失敗：{error}", error=e))
-            return
+            return [], str(e)
         if r.returncode != 0:
-            self.append(tr("✖ 匯出失敗：{error}", error=r.stderr.strip()))
-            return
-        lines = r.stdout.splitlines()
+            return [], r.stderr.strip() or tr("結束代碼 {code}", code=r.returncode)
+        # 略過 pip freeze 在可編輯安裝上方加的「# Editable install …」註解
+        lines = [ln for ln in r.stdout.splitlines() if ln.strip() and not ln.lstrip().startswith("#")]
         if use_uv(self.settings):
             # pip freeze 預設不列出 pip / setuptools / wheel，uv 會列出，這裡過濾成一樣的結果
             lines = [ln for ln in lines
                      if norm_pkg(re.split(r"[=<>@ ]", ln, maxsplit=1)[0]) not in ("pip", "setuptools", "wheel")]
-        Path(path).write_text("\n".join(lines) + ("\n" if lines else ""), encoding="utf-8")
-        self.append(tr("✔ 已匯出 {n} 個套件到 {path}", n=len(lines), path=path))
+        return lines, None
+
+    # 匯出環境 ------------------------------------------------------------
+    def export_env(self):
+        """套件清單 + Code 資料夾 → 單一個 .zip 環境檔。"""
+        py = self.python()
+        if not py:
+            QMessageBox.warning(self, tr("未選擇環境"), tr("請先選擇 python.exe。"))
+            return
+        env = Path(py).parent.parent
+        cfg = read_pyvenv_cfg(env) if (env / "pyvenv.cfg").is_file() else {}
+        if not cfg:
+            QMessageBox.warning(self, tr("匯出環境"), tr(
+                "這不是虛擬環境（找不到 {path}），無法匯出環境。\n只需要套件清單的話，請用「匯出 requirements.txt」。",
+                path=env / "pyvenv.cfg"))
+            return
+        lines, err = self.freeze_lines()
+        if err:
+            self.append(tr("✖ 匯出失敗：{error}", error=err))
+            return
+        # 本機路徑 / 可編輯安裝的套件在別台電腦裝不回去，改成註解，匯入時才不會整個失敗
+        local = [ln for ln in lines if ln.startswith("-e") or "@ file:" in ln]
+        keep = [ln for ln in lines if ln not in local]
+        req = "\n".join(keep) + ("\n" if keep else "")
+        if local:
+            req += "\n# 本機套件，無法匯出 / Local packages, not exported:\n" + "".join(f"# {ln}\n" for ln in local)
+        code_dir = env / "Code"
+        code_dir = code_dir if code_dir.is_dir() else None
+
+        base = env.parent.name if env.name.startswith(".") else env.name   # .venv 這種名稱改用上層資料夾名
+        start = env.parent / f"{base}-env-{datetime.now():%Y%m%d}.zip"
+        path, _ = QFileDialog.getSaveFileName(self, tr("匯出環境"), str(start), tr("環境檔 (*.zip)"))
+        if not path:
+            return
+        manifest = {
+            "format": 1,
+            "app": APP_NAME,
+            "app_version": APP_VERSION,
+            "name": env.name,
+            "python": cfg.get("version_info") or cfg.get("version") or (probe_python(py) or ("",))[0],
+            "created": datetime.now().isoformat(timespec="seconds"),
+            "packages": len(keep),
+        }
+        self.export_info = (path, len(keep), local, code_dir is not None)
+        self.append("\n" + tr("📦 正在匯出環境：{path}", path=path))
+        self.set_busy(True)
+        self.export_worker = ExportWorker(path, manifest, req, code_dir)
+        self.export_worker.done.connect(self.on_export_done)
+        self.export_worker.progress.connect(lambda pct, n, total: self.append(
+            "   " + tr("已打包 {pct}%（{n} / {total} 個檔案）", pct=pct, n=n, total=total)))
+        self.export_worker.start()
+
+    def on_export_done(self, n_code, err):
+        self.export_worker.wait()
+        self.export_worker = None
+        self.set_busy(False)
+        path, n_pkg, local, has_code = self.export_info
+        if err:
+            self.append(tr("✖ 匯出失敗：{error}", error=err))
+            return
+        self.append(tr("✔ 已匯出環境：{path}", path=path))
+        code = tr("Code 資料夾 {n} 個檔案", n=n_code) if has_code else tr("沒有 Code 資料夾")
+        self.append("   " + tr("套件 {p} 個，{code}", p=n_pkg, code=code))
+        if local:
+            self.append(tr("⚠ 以下本機套件無法匯出，已在 requirements.txt 中改為註解：\n{pkgs}", pkgs="\n".join(local)))
 
     def run_pip(self, args, title):
         if not self.python():
@@ -1822,7 +2332,7 @@ class ManagePage(TranslatablePage):
     def set_busy(self, busy):
         has_py = bool(self.python())
         for b in (self.btn_install, self.btn_upgrade, self.btn_uninstall,
-                  self.btn_freeze, self.btn_reload, self.btn_rebuild, self.btn_check):
+                  self.btn_freeze, self.btn_reload, self.btn_rebuild, self.btn_check, self.btn_export):
             b.setEnabled(not busy and has_py)
         self.live("btn_install", self.btn_install.setText, lambda: tr("執行中…" if busy else "安裝"))
 

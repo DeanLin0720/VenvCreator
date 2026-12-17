@@ -12,8 +12,9 @@ VenvCreator 是 Python 虛擬環境的深色模式圖形化管理工具，以 Py
 
 - **建立環境**：自動偵測系統上已安裝的 Python 版本，也可手動指定 python 執行檔；可選擇建立位置與環境名稱。
 - **建立選項**：升級 pip / setuptools、包含系統 site-packages、建立 `Code` 資料夾，以及安裝 `requirements.txt`。
+- **匯出 / 匯入環境**：在「管理環境」按「匯出環境…」，把套件清單（`requirements.txt`）與 `Code` 資料夾打包成單一個 `.zip` 環境檔（略過 `__pycache__`、`.git`）；在「建立環境」勾選「匯入環境檔」即可在另一台電腦或另一個位置還原，會自動帶入環境名稱並選擇相同版本的 Python。本機路徑或可編輯安裝（`-e`）的套件無法匯出，會在清單中改為註解。
 - **管理環境**：選擇 `python.exe` 或虛擬環境資料夾，列出已安裝套件，可搜尋、升級、移除，並匯出 `requirements.txt`；按「檢查更新」會列出可更新的套件與最新版本，可只顯示可更新的套件並一次升級。
-- **常用套件**：依分類勾選安裝，已安裝的套件會以綠色勾號標示；可加入自訂套件，或從 `requirements.txt` 匯入。
+- **常用套件**：依分類勾選安裝，已安裝的套件會以綠色勾號標示；可加入自訂套件，或從 `requirements.txt` 匯入。每個套件旁會顯示 PyPI 上的最新版本，已安裝但有新版的會顯示「目前版本 → 最新版本」。
 - **pip / uv**：在「設定」分頁可改用 [uv](https://docs.astral.sh/uv/) 安裝套件（速度快很多，需另外安裝 uv；偵測到才能選）。環境仍以 `python -m venv` 建立，既有環境也能直接用 uv 管理；可指定 uv 快取位置，與環境放在同一個磁碟時可用 hardlink 安裝。
 - **用 uv 重建**：在「管理環境」一鍵重建既有的 pip 環境，用 uv 裝回相同版本的套件（從快取 hardlink，多個環境可共用、省空間）。只更動 venv 本身的 `Lib` / `Scripts` / `Include` / `pyvenv.cfg`，環境裡的 `Code` 等檔案不受影響；任何一步失敗都自動還原；重建前的套件清單只在無法還原時保留。
 - **執行紀錄**：建立與安裝的輸出即時顯示在下方紀錄，並自動捲到最新一行。
@@ -23,7 +24,7 @@ VenvCreator 是 Python 虛擬環境的深色模式圖形化管理工具，以 Py
 
 ### 畫面截圖
 
-以下為 v1.2.0 的畫面。
+以下為 v1.3.0 的畫面。
 
 **建立環境**
 
@@ -77,7 +78,7 @@ pyinstaller --noconfirm --onedir --windowed --name VenvCreator --icon logo\venv_
 
 產出的執行檔在 `dist\VenvCreator\VenvCreator.exe`，發布時請帶上整個 `dist\VenvCreator` 資料夾。macOS / Linux 的 `--add-data` 分隔符請改用冒號：`"logo:logo"`。
 
-發布新版時，先更新 `venv_creator.py` 的 `APP_VERSION`，再推送對應的標籤（例如 `v1.2.0`），GitHub Actions 會自動打包並建立 Release。
+發布新版時，先更新 `venv_creator.py` 的 `APP_VERSION`，再推送對應的標籤（例如 `v1.3.0`），GitHub Actions 會自動打包並建立 Release。
 
 ### 設定檔
 
@@ -101,8 +102,9 @@ VenvCreator is a dark-mode desktop GUI for Python virtual environments, built wi
 
 - **Create Environment**: Detects installed Python versions automatically, or lets you specify a python executable, and lets you choose the location and environment name.
 - **Creation options**: Upgrade pip / setuptools, include system site-packages, create a `Code` folder, and install from `requirements.txt`.
+- **Export / import environments**: In Manage Environments, "Export Environment…" packs the package list (`requirements.txt`) and the `Code` folder into a single `.zip` environment file (skipping `__pycache__` and `.git`). In Create Environment, check "Import environment file" to restore it on another computer or in another location; the environment name and a matching Python version are filled in for you. Packages installed from a local path or in editable mode (`-e`) cannot be exported and are commented out in the list.
 - **Manage Environments**: Choose a `python.exe` or virtual environment folder to list its installed packages, then search, upgrade, remove, or export them to `requirements.txt`. "Check Updates" lists the packages that have newer versions, which you can filter to and upgrade at once.
-- **Common Packages**: Check packages by category to install them, with installed packages marked by a green check. You can add your own packages or import them from `requirements.txt`.
+- **Common Packages**: Check packages by category to install them, with installed packages marked by a green check. You can add your own packages or import them from `requirements.txt`. Each package shows its latest version on PyPI; installed packages with a newer release show "current → latest".
 - **pip / uv**: In the Settings tab you can switch to [uv](https://docs.astral.sh/uv/) for installing packages (much faster; uv is installed separately and can be selected once detected). Environments are still created with `python -m venv`, and existing environments can be managed with uv directly. You can set the uv cache location; keeping it on the same drive as your environments lets uv install with hardlinks.
 - **Rebuild with uv**: In Manage Environments, rebuild an existing pip environment in one click and reinstall the same package versions with uv (hardlinked from the cache, shared across environments to save space). Only the venv's own `Lib` / `Scripts` / `Include` / `pyvenv.cfg` are touched, so files such as `Code` stay as they are; any failure is rolled back automatically, and the pre-rebuild package list is kept only if the restore fails.
 - **Live log**: Output from creating environments and installing packages appears in the log below and scrolls to the newest line automatically.
@@ -112,7 +114,7 @@ VenvCreator is a dark-mode desktop GUI for Python virtual environments, built wi
 
 ### Screenshots
 
-The screenshots below are from v1.2.0.
+The screenshots below are from v1.3.0.
 
 **Create Environment**
 
@@ -166,7 +168,7 @@ pyinstaller --noconfirm --onedir --windowed --name VenvCreator --icon logo\venv_
 
 The executable is created at `dist\VenvCreator\VenvCreator.exe`. Distribute the entire `dist\VenvCreator` folder. On macOS / Linux, use a colon as the `--add-data` separator: `"logo:logo"`.
 
-To publish a new version, update `APP_VERSION` in `venv_creator.py`, then push a matching tag (for example `v1.2.0`). GitHub Actions builds the app and creates the release automatically.
+To publish a new version, update `APP_VERSION` in `venv_creator.py`, then push a matching tag (for example `v1.3.0`). GitHub Actions builds the app and creates the release automatically.
 
 ### Configuration
 
